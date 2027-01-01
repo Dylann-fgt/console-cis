@@ -3,10 +3,12 @@
     Durcissement CIS de Windows 11, avec garde-fous d'usage et retour arriere.
 
 .DESCRIPTION
-    Applique le CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0 tel que le
-    verifie le module SCA de Wazuh (cis_win11_enterprise.yml, 482 controles).
-    Chemin, nom et donnee de chaque reglage sont repris textuellement de la
-    regle Wazuh : aucune valeur n'est devinee.
+    Applique le CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0 (482
+    controles), corrige et complete par les recommandations de securite de
+    Microsoft pour Windows 11 24H2, 25H2 et 26H2. Chemin, nom et donnee de
+    chaque reglage viennent des fichiers de regles : aucun n'est devine.
+    Un reglage que la version ou l'edition de Windows ne gere pas est declare
+    sans objet. Wazuh n'est pas necessaire.
 
     Sans -Apply, le script SIMULE : il lit le poste et dit ce qu'il ferait.
     Avec -Apply, il sauvegarde AVANT d'ecrire (point de restauration, export
@@ -23,12 +25,10 @@
       TIER 2   -Apply -IncludeOptional   services, ASR, Store, winget, veille,
                                          RDP, banniere... visibles a l'usage
       TIER 3   jamais automatique        liste en fin de rapport, avec la raison
-      Score    -ScoreOnly                controles qui font gagner du score en
-                                         degradant la securite reelle
 
     GARDE-FOUS D'USAGE -- -IgnoreGuards passe outre
       Imprimante, Bluetooth, webcam, WSL, SSH, RDP, partages, geolocalisation,
-      Xbox, notifications, BitLocker, LAPS, compte Microsoft, code PIN.
+      Xbox, notifications, BitLocker, LAPS, compte Microsoft, code PIN, OneDrive.
 
     GARDE-FOUS DURS -- -IgnoreGuards ne les leve PAS
       Carte a puce. Si le poste ouvre sa session par carte a puce grace a un
@@ -57,7 +57,7 @@
     Ajoute le TIER 2 (services, ASR, Store, veille, RDP, banniere...).
 
 .PARAMETER Verify
-    Lit le poste et estime le score CIS, sans Wazuh et sans rien ecrire. Ne
+    Lit le poste et dit ce qui est en place, sans rien ecrire. Ne
     demande pas l'elevation ; quelques cles et l'etat BitLocker restent alors
     illisibles (BitLocker est suppose actif).
 
@@ -80,10 +80,6 @@
     26192 : desactiver NetBIOS partout (0) au lieu des seuls reseaux publics
     (2). Peut casser la decouverte de NAS et d'imprimantes.
 
-.PARAMETER ScoreOnly
-    Applique aussi les controles qui font gagner du score en degradant la
-    securite reelle (26389 : couper la protection cloud de Defender).
-
 .PARAMETER IgnoreGuards
     Applique meme les controles qui casseraient un usage detecte. Ne leve pas
     les garde-fous durs.
@@ -102,7 +98,7 @@
 
 .EXAMPLE
     .\Harden-Windows-CIS.ps1 -Verify
-    Score estime du poste ; rien n'est modifie.
+    Etat du poste ; rien n'est modifie.
 
 .EXAMPLE
     .\Harden-Windows-CIS.ps1 -IncludeOptional
@@ -138,7 +134,6 @@ param(
     [switch]$NoSmartCard,       # declare que ce poste n'ouvre PAS de session par carte
     [switch]$StrictNTLM,        # RestrictSendingNTLMTraffic = 2 (refuser) au lieu de 1 (auditer)
     [switch]$StrictNetBIOS,     # EnableNetbios = 0 (partout) au lieu de 2 (reseaux publics)
-    [switch]$ScoreOnly,         # controles qui gagnent du score en degradant la securite reelle
     [switch]$IgnoreGuards,      # applique meme les controles qui casseraient un usage detecte
     [string[]]$SkipFamily = @(),# familles a exclure, ex. -SkipFamily store,winget,sleep
     [string[]]$KeepService = @(),# services a ne jamais desactiver, en plus des garde-fous
@@ -213,6 +208,7 @@ $SmartCardForbiddenIds = @(26225, 26226, 26227, 26228, 26229, 26230, 26269, 2627
 $SmartCardForbiddenValues = @(
     @{ Hive='HKLM'; Path='SYSTEM\CurrentControlSet\Control\Lsa';            Name='RunAsPPL' }
     @{ Hive='HKLM'; Path='SYSTEM\CurrentControlSet\Control\Lsa';            Name='RunAsPPLBoot' }
+    @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\System';      Name='RunAsPPL' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\System';      Name='AllowCustomSSPsAPs' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'; Name='LsaCfgFlags' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'; Name='EnableVirtualizationBasedSecurity' }

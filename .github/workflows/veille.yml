@@ -1,0 +1,22 @@
+name: Veille Microsoft
+
+# Une fois par mois : Microsoft a-t-il publié un nouveau référentiel Windows 11 ?
+# Le travail échoue s'il y a du nouveau, et GitHub prévient par courriel. Il ne
+# change rien : lecture seule, aucun envoi.
+on:
+  schedule:
+    - cron: '17 6 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  veille:
+    name: Nouveaux référentiels
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comparer à la liste connue
+        shell: powershell
+        run: .\tools\check-updates.ps1

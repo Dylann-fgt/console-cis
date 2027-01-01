@@ -10,7 +10,7 @@
        quelles. Quand le moteur change, la console suit ; si un nom qu'elle
        emprunte disparaît, elle refuse de démarrer.
     2. Elle LIT LE POSTE : pour chaque contrôle, la valeur en place, la
-       conformité au sens de la règle Wazuh, et le garde-fou qui l'écarte.
+       conformité, et le garde-fou qui l'écarte.
     3. Elle laisse CHOISIR, contrôle par contrôle : Appliquer, Retirer (retour
        à « non configuré »), ou rien ; et ajuster une valeur cible.
     4. Elle GÉNÈRE un script autonome, lié à ce poste, qui simule par défaut,
@@ -85,7 +85,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
-$ConsoleVersion        = '1.3'
+$ConsoleVersion        = '1.4-beta1'
 $NoWindow              = [bool]$SelfTest
 $Dash                  = [string][char]0x2014
 
@@ -126,6 +126,15 @@ namespace CisConsole {
         public string Lock { get; set; }
         public string LockLabel { get; set; }
         public string Guard { get; set; }
+        public string Impact { get; set; }
+        public string Source { get; set; }
+        // Les intitulés CIS commencent tous par « Ensure '…' is set to '…' » : la
+        // colonne n'en montre que le nom et la valeur, le détail garde la phrase.
+        public string ShortTitle { get {
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(Title ?? "", "^(?:Ensure|Configure) '(.+?)' +is set to (.+?)[.]?$");
+            if (m.Success) return m.Groups[1].Value + " → " + m.Groups[2].Value.Replace("'", "");
+            return System.Text.RegularExpressions.Regex.Replace(Title ?? "", "^(?:Ensure|Configure) ", "");
+        } }
         public string DefaultTarget { get; set; }
         public bool CanEditTarget { get; set; }
         public object Payload { get; set; }
@@ -270,9 +279,9 @@ if ($perr.Count) { Stop-Console ("Le moteur ne s'analyse pas : " + $perr[0].Mess
 # console refuse de démarrer plutôt que de raisonner sur des tables absentes.
 $WantVars = 'ForbiddenIds','ForbiddenValues','SmartCardForbiddenIds','SmartCardForbiddenValues','SmartCardDlls',
             'NeverTouchServices','CisRegistry','CisServices','CisDelete','CisBlocked','CisManual','CisAudit',
-            'CisAccountPolicy','CisVBS'
-$WantFns  = 'Get-MachineProfile','Set-SmartCardPolicy','Test-GuardBlocks','Test-Forbidden','Get-RegValue',
-            'Test-RowCompliant','Get-SafetySnapshot','Compare-SafetySnapshot'
+            'CisAccountPolicy','CisVBS','CisAdjust','CisVisibleIds','RulesInfo'
+$WantFns  = 'Get-MachineProfile','Set-SmartCardPolicy','Test-GuardBlocks','Test-ScopeBlocks','Test-Forbidden','Get-RegValue',
+            'Test-RowCompliant','Get-SafetySnapshot','Compare-SafetySnapshot','New-RestoreReg'
 $script:EngineFn = @{}
 $defs  = New-Object System.Collections.Generic.List[string]
 $found = @{}
@@ -451,6 +460,19 @@ $Notes = @{
     26191 = "Choix du moteur : 2 = DoH autorisé. 3 = exigé — plus de résolution de noms si le résolveur ne gère pas DoH."
     26214 = "Choix du moteur : 0 = négocier. 1 = Kerberos seul — casse l'impression hors domaine."
     26030 = "Choix du moteur : 1 = verrouiller au retrait de la carte. 2 ou 3 = fermer / déconnecter la session."
+    26394 = "Chemin corrigé en 1.4 : la règle d'origine écrivait à côté de la clé lue par Defender."
+    26395 = "Chemin corrigé en 1.4 : la règle d'origine écrivait à côté de la clé lue par Defender."
+    26396 = "Chemin corrigé en 1.4 : la règle d'origine écrivait à côté de la clé lue par Defender."
+    26397 = "Chemin corrigé en 1.4 : la règle d'origine écrivait à côté de la clé lue par Defender."
+    26452 = "Chemin corrigé en 1.4. Protège les données de Windows Hello ; une caméra ou un lecteur d'empreintes externe ne peut plus servir à ouvrir la session."
+    26411 = "Coupe l'accès aux fichiers OneDrive et leur synchronisation."
+    90011 = "768 = SMB 3.0.0. Un appareil limité à SMB 2 ne pourra plus lire les partages de ce PC."
+    90012 = "768 = SMB 3.0.0. Ce PC ne pourra plus ouvrir les partages d'un NAS ancien. Vérifier d'abord avec les audits 90004 à 90006."
+    90031 = "2 = protection cloud avancée. Défaut de Windows ; ce réglage empêche de la couper."
+    90032 = "Choix du moteur : 1 = envoyer les échantillons sans donnée personnelle probable. Microsoft recommande 3 = tout envoyer, même un document."
+    90034 = "2 = blocage élevé : Defender bloque davantage de fichiers douteux, avec plus de fausses alertes."
+    90043 = "2 = surveiller sans bloquer. 1 = bloquer, ce qui gêne les outils d'administration à distance."
+    90051 = "10240 = TLS 1.2 et 1.3. Concerne les applications qui suivent les Options Internet de Windows."
     26352 = "Coupe la caméra pour TOUTES les applications, sans message explicite : l'application dit seulement qu'aucune caméra n'est disponible."
     26332 = "Avec 26333, BitLocker sur le volume système n'accepte plus que TPM+PIN, jamais TPM seul."
     26333 = "Avec 26332, BitLocker sur le volume système n'accepte plus que TPM+PIN, jamais TPM seul."
@@ -465,13 +487,247 @@ $ExtraProbe = @{
     26443 = @{ Hive = 'HKLM'; Path = 'SOFTWARE\Policies\Microsoft\WindowsStore';    Name = 'RemoveWindowsStore'; Data = '1' }
 }
 
+# Colonne « Impact possible » : ce que l'utilisateur peut remarquer si le contrôle
+# est APPLIQUÉ. Quelques mots, sans détail technique. Un contrôle absent d'ici n'a
+# pas d'effet courant répertorié — ce n'est pas une garantie.
+# Par famille d'abord ; par contrôle ensuite, qui l'emporte.
+$ImpactByFamily = @{
+    fve    = 'BitLocker : chiffrement et récupération'
+    rdp    = 'Peut bloquer le Bureau à distance'
+    store  = 'Peut bloquer le Microsoft Store'
+    winget = 'Peut bloquer winget'
+    asr    = 'Peut bloquer macros Office et scripts'
+}
+$ImpactById = @{
+    # Comptes et ouverture de session
+    26000 = 'Anciens mots de passe refusés'
+    26001 = 'Mot de passe à changer chaque année'
+    26002 = 'Un seul changement de mot de passe par jour'
+    26003 = 'Mots de passe plus longs exigés'
+    26006 = 'Compte bloqué après plusieurs erreurs'
+    26008 = 'Peut bloquer la connexion par compte Microsoft'
+    26009 = 'Compte invité désactivé'
+    26022 = 'Ctrl+Alt+Suppr demandé à la connexion'
+    26023 = "Nom d'utilisateur à retaper à la connexion"
+    26024 = "PC verrouillé après trop d'erreurs"
+    26025 = 'PC verrouillé après une inactivité'
+    26026 = "Message à valider à l'ouverture de session"
+    26027 = "Message à valider à l'ouverture de session"
+    26030 = 'PC verrouillé au retrait de la carte'
+    26064 = 'Confirmation demandée au compte Administrateur'
+    26065 = 'Confirmation administrateur plus fréquente'
+    26066 = "Comptes standards : plus d'installation en admin"
+    26271 = "Clavier de l'écran de connexion"
+    26273 = "Choix du Wi-Fi à l'écran de connexion"
+    26276 = "Notifications sur l'écran verrouillé"
+    26277 = 'Connexion par mot de passe image'
+    26278 = 'Peut bloquer la connexion par code PIN'
+    26304 = 'Peut gêner la reconnaissance faciale'
+    26357 = 'Bouton « afficher le mot de passe »'
+    26359 = 'Questions de secours du mot de passe'
+    26459 = 'Reprise de session après redémarrage'
+
+    # Réseau et partage de fichiers
+    26031 = 'Peut bloquer un vieux NAS'
+    26035 = 'Peut bloquer un vieil appareil sur vos partages'
+    26038 = 'Peut gêner le partage de fichiers'
+    26041 = 'Mots de passe réseau non mémorisés'
+    26052 = 'Partage entre PC par compte Microsoft'
+    26056 = 'Peut bloquer un vieux NAS'
+    26125 = 'Pare-feu : bloque sans demander'
+    26132 = 'Pare-feu : bloque sans demander'
+    26133 = 'Applications bloquées sur un réseau public'
+    26170 = 'Administration à distance du PC'
+    26172 = 'Peut bloquer un très vieux NAS'
+    26173 = 'Peut bloquer un très vieil appareil'
+    26176 = 'Découverte des appareils du réseau'
+    26192 = 'Découverte des appareils sur réseau public'
+    26193 = 'Découverte des appareils du réseau'
+    26195 = 'Peut bloquer un NAS sans mot de passe'
+    26199 = 'Pont entre deux réseaux'
+    26200 = 'Peut bloquer le partage de connexion'
+    26203 = "Coupe l'IPv6"
+    26204 = 'Connexion Wi-Fi par bouton WPS'
+    26205 = 'Connexion Wi-Fi par bouton WPS'
+    26206 = 'Wi-Fi coupé quand le câble est branché'
+
+    # Impression
+    26015 = 'Imprimante : installation par un admin'
+    26209 = "Peut bloquer le partage d'imprimante"
+    26211 = "Peut gêner l'impression en réseau"
+    26213 = "Peut gêner le partage d'imprimante"
+    26216 = 'Imprimante : installation par un admin'
+    26246 = "Téléchargement de pilotes d'imprimante"
+    26251 = 'Peut bloquer certaines imprimantes réseau'
+
+    # Périphériques et veille
+    26231 = 'Peut bloquer les appareils Thunderbolt'
+    26232 = 'Peut bloquer les appareils Thunderbolt'
+    26233 = 'Peut bloquer les appareils Thunderbolt'
+    26234 = 'Peut bloquer les appareils FireWire'
+    26235 = 'Peut bloquer les appareils FireWire'
+    26236 = 'Peut bloquer les appareils FireWire'
+    26260 = 'Peut bloquer des appareils Thunderbolt'
+    26281 = 'Réseau coupé pendant la veille'
+    26282 = 'Réseau coupé pendant la veille'
+    26283 = 'Peut bloquer la mise en veille'
+    26284 = 'Peut bloquer la mise en veille'
+    26301 = 'Lancement automatique des appareils'
+    26302 = 'Lancement automatique des clés USB'
+    26303 = 'Lancement automatique des clés USB'
+    26351 = 'Appareils Thunderbolt si PC verrouillé'
+    26352 = 'Coupe la caméra partout'
+    26356 = 'Code demandé pour associer un appareil Bluetooth'
+
+    # Applications, Store et services en ligne
+    26168 = 'Dictée et reconnaissance vocale'
+    26194 = 'Polices en ligne'
+    26220 = 'Peut bloquer des notifications'
+    26243 = 'Partage avec le téléphone ou un autre PC'
+    26245 = 'Store absent du menu « Ouvrir avec »'
+    26279 = 'Presse-papiers partagé entre appareils'
+    26297 = "Comptes standards : installation d'applications"
+    26298 = "Commande vocale sur l'écran verrouillé"
+    26372 = "Installation d'applications par un lien web"
+    26381 = "Fichiers récents de l'Explorateur"
+    26385 = 'Localisation : cartes, météo'
+    26386 = 'Synchronisation des SMS'
+    26387 = 'Peut bloquer le compte Microsoft des applis'
+    26410 = 'Actualités de la barre des tâches'
+    26411 = 'Peut bloquer OneDrive'
+    26412 = 'Installation à distance depuis le Store'
+    26432 = 'Résultats en ligne dans la recherche'
+    26433 = 'Cortana'
+    26434 = "Cortana sur l'écran verrouillé"
+    26437 = 'Suggestions dans la recherche'
+    26439 = 'Peut bloquer les applications du Store'
+    26441 = ''
+    26442 = 'Mise à niveau proposée par le Store'
+    26443 = 'Fait disparaître le Microsoft Store'
+    26444 = 'Widgets'
+    26451 = 'Enregistrement des jeux (Game Bar)'
+    26470 = 'Copier-coller avec Windows Sandbox'
+    26471 = 'Internet dans Windows Sandbox'
+
+    # Assistance et accès à distance
+    26223 = 'Bureau à distance avec un vieux PC'
+    26287 = 'Assistance à distance'
+    26288 = 'Assistance à distance'
+    26414 = 'Bureau à distance : mot de passe non mémorisé'
+    26418 = 'Bureau à distance : accès aux disques'
+    26421 = 'Bureau à distance : appareils branchés'
+    26423 = 'Bureau à distance : mot de passe demandé'
+    26428 = 'Bureau à distance : coupé si inactif'
+    26429 = 'Bureau à distance : session vite fermée'
+    26462 = 'Administration à distance (WinRM)'
+    26465 = 'Administration à distance (WinRM)'
+    26466 = 'Administration à distance (WinRM)'
+    26469 = 'Administration à distance (WinRM)'
+
+    # Protections et mises à jour
+    26392 = 'Peut bloquer certains sites web'
+    26393 = 'Peut ralentir un peu les copies de fichiers'
+    26402 = 'Peut bloquer certains logiciels gratuits'
+    26450 = 'Peut bloquer une application peu connue'
+    26461 = 'Journaux PowerShell sur le disque'
+    26367 = 'Programme Windows Insider'
+    26473 = 'Redémarrage automatique après mise à jour'
+    26477 = 'Bouton « suspendre les mises à jour »'
+    26478 = 'Programme Windows Insider'
+    26479 = 'Nouvelles versions de Windows retardées'
+    26481 = 'Mises à jour facultatives'
+
+    # BitLocker
+    26332 = 'BitLocker : code PIN au démarrage'
+    26333 = 'BitLocker : code PIN au démarrage'
+    26346 = 'BitLocker : mot de passe des clés USB'
+    26317 = 'Disques chiffrés : carte à puce exigée'
+    26348 = 'Clés USB chiffrées : carte à puce exigée'
+    26349 = 'Clés USB non chiffrées en lecture seule'
+
+    # Apports de Microsoft
+    26452 = 'Windows Hello : caméra ou lecteur externe'
+    90011 = 'Peut bloquer un vieil appareil sur vos partages'
+    90012 = 'Peut bloquer un vieux NAS'
+    90015 = 'Commande sudo'
+    90020 = 'Exclusions de Defender masquées'
+    90030 = 'Peut bloquer certains sites web'
+    90032 = 'Envoie des fichiers suspects à Microsoft'
+    90034 = 'Peut bloquer une application peu connue'
+    90040 = 'Peut bloquer de vieux pilotes'
+    90041 = 'Peut bloquer une application peu connue'
+    90042 = "Outils d'administration du PC"
+    90043 = ''
+    90050 = "Options avancées d'une nouvelle imprimante"
+    90051 = 'Peut bloquer un très vieux site ou logiciel'
+    90052 = 'Vieux logiciels utilisant Internet Explorer'
+    90053 = 'Peut gêner la carte à puce du domaine'
+    90060 = 'Retire Recall et ses captures'
+    90061 = 'Recall : plus de captures, anciennes effacées'
+    90062 = "Actions IA sur l'écran (Click to Do)"
+    90063 = "Retire l'application Copilot"
+    90064 = "Paint : création d'image par IA"
+    90065 = 'Paint : Cocreator'
+    90066 = 'Paint : remplissage par IA'
+    90101 = 'Change toute élévation administrateur'
+    90102 = 'Mot de passe demandé à chaque élévation'
+    90103 = "Bloque l'impression sans pilote Windows"
+    90104 = 'Bloque partages et NAS hors domaine'
+    90105 = 'Clé BitLocker exigée pour réparer Windows'
+    90106 = 'Peut gêner le démarrage selon le matériel'
+
+    # Décision humaine ou liste noire
+    26225 = 'Peut gêner pilotes et virtualisation'
+    26227 = 'Peut bloquer de vieux pilotes'
+    26229 = 'Peut bloquer la connexion par carte à puce'
+    26230 = 'Peut bloquer de vieux pilotes'
+    26269 = 'Peut bloquer la connexion par carte à puce'
+    26270 = 'Peut bloquer la connexion par carte à puce'
+
+    # Services
+    26072 = 'Peut bloquer les casques Bluetooth'
+    26073 = 'Peut bloquer le Bluetooth'
+    26075 = 'Cartes hors connexion'
+    26076 = 'Localisation : cartes, météo'
+    26079 = 'Plan du réseau'
+    26080 = 'Peut bloquer WSL (Linux)'
+    26082 = 'Disques réseau iSCSI'
+    26083 = 'Peut bloquer les connexions SSH au PC'
+    26088 = "Bloque l'impression"
+    26090 = 'Connexion automatique à un VPN'
+    26091 = 'Peut bloquer le Bureau à distance'
+    26092 = 'Peut bloquer le Bureau à distance'
+    26093 = 'Bureau à distance : imprimantes et disques'
+    26095 = 'Administration à distance du PC'
+    26096 = 'Serveur VPN et routage'
+    26097 = 'Bloque le partage de fichiers du PC'
+    26101 = 'Peut gêner la détection de TV et box'
+    26102 = 'Peut gêner la détection de TV et box'
+    26104 = "Rapports d'erreur Windows"
+    26106 = 'Partage multimédia vers une TV'
+    26107 = "Bloque le point d'accès mobile"
+    26108 = 'Peut bloquer les notifications'
+    26109 = 'Installation à distance depuis le Store'
+    26110 = 'Administration à distance (WinRM)'
+    26112 = 'Peut gêner les manettes Xbox'
+    26113 = 'Peut bloquer la connexion Xbox Live'
+    26114 = 'Sauvegardes de jeux Xbox en ligne'
+    26115 = 'Peut bloquer le jeu en ligne Xbox'
+}
+
+# Impacts qui ne se voient que face à un danger (site piégé, logiciel indésirable)
+# ou avec du matériel d'un autre âge : admis au TIER 1 et dans « Protéger sans rien
+# changer ». Tout autre contrôle à impact en est exclu, et l'auto-test le vérifie.
+$QuietOk = @(26009, 26015, 26056, 26064, 26172, 26173, 26216, 26301, 26302, 26303, 26392, 26402, 26450,
+             26462, 26465, 26466, 26469, 90020)
+
 $LockLabels = @{
     ''        = ''
     'usage'   = [string][char]0x26A0 + ' usage'
     'dur'     = [string][char]0x26D4 + ' garde-fou dur'
     'noire'   = [string][char]0x26D4 + ' liste noire'
     'manuel'  = [string][char]0x270B + ' manuel'
-    'score'   = [string][char]0x26A0 + ' score seul'
+    'objet'   = [string][char]0x2014 + ' sans objet'
     'protege' = [string][char]0x26D4 + ' protégé'
 }
 
@@ -556,6 +812,7 @@ function New-CisItem([hashtable]$h) {
     $it = New-Object CisConsole.Item
     foreach ($k in $h.Keys) { $it.$k = $h[$k] }
     $it.LockLabel = $LockLabels["$($it.Lock)"]
+    $it.Impact = if ($ImpactById.ContainsKey($it.Id)) { $ImpactById[$it.Id] } else { "$($ImpactByFamily["$($it.Family)"])" }
     return $it
 }
 
@@ -568,7 +825,9 @@ function Add-RegistryItems($list) {
         $present  = [bool]@($reads | Where-Object { $_.Exists }).Count
 
         # Score : mêmes lignes et même règle que « Harden-Windows-CIS.ps1 -Verify ».
-        if ($ForbiddenIds -notcontains $id -and $r0.Tier -ne 9) {
+        $scope = Test-ScopeBlocks $r0 $script:Machine
+        if ($scope) { $script:Score.Out += $rows.Count }
+        elseif ($ForbiddenIds -notcontains $id) {
             $script:Score.Total += $rows.Count
             $script:Score.Pass  += @($rowOk | Where-Object { $_ }).Count
         }
@@ -580,7 +839,10 @@ function Add-RegistryItems($list) {
         $tgt = if ($rows.Count -eq 1) { Format-Target $r0 } else { (@($rows | ForEach-Object { "$($_.Name)=$(Format-Target $_)" }) -join ' ; ') }
 
         $black = ($ForbiddenIds -contains $id) -or [bool]@($rows | Where-Object { Test-Forbidden $_.Hive $_.Path $_.Name }).Count
-        $gi = if ($black) { @{ Lock = 'noire'; Why = 'Liste noire du moteur : jamais appliqué.' } } else { Get-GuardInfo '' $r0.Fam }
+        $gi = if ($black) { @{ Lock = 'noire'; Why = 'Liste noire du moteur : jamais appliqué.' } }
+              elseif ($scope) { @{ Lock = 'objet'; Why = "Sans objet sur ce poste : $scope." } }
+              else { Get-GuardInfo '' $r0.Fam }
+        if ($scope) { $state = '' }
         $policy = -not @($rows | Where-Object { $_.Path -notmatch '\\Policies\\' }).Count
 
         $ch = @($Dash)
@@ -588,9 +850,11 @@ function Add-RegistryItems($list) {
         if ($gi.Lock -ne 'noire' -and $present -and $policy) { $ch += 'Retirer' }
 
         $d = New-Object System.Collections.Generic.List[string]
+        if ($r0.Src -eq 'GPO') { $d.Add("Source : stratégie documentée par Microsoft, sans recommandation de sa part. Choix de cet outil, facultatif.") }
+        elseif ($r0.Src) { $d.Add("Source : recommandation de sécurité de Microsoft (Windows 11 $($r0.Src)).") }
         foreach ($r in $rows) {
-            if ($r.Accept)       { $d.Add("$($r.Name) : la règle Wazuh accepte $(Get-CisExpect $r).") }
-            elseif ($r.AbsentOk) { $d.Add("$($r.Name) : l'absence de la valeur suffit aussi à la règle Wazuh.") }
+            if ($r.Accept)       { $d.Add("$($r.Name) : la règle accepte $(Get-CisExpect $r).") }
+            elseif ($r.AbsentOk) { $d.Add("$($r.Name) : l'absence de la valeur suffit aussi à la règle.") }
         }
         if ($Notes.ContainsKey($id)) { $d.Add($Notes[$id]) }
         if ($r0.Fam -eq 'sleep') { $d.Add("Veille : les quatre contrôles 26281-26284 se retirent ENSEMBLE — une seule clé restante sous Policies\Power suffit à faire refuser toute écriture à powercfg. Le script généré lance ensuite gpupdate, sans quoi l'override reste en cache.") }
@@ -599,7 +863,7 @@ function Add-RegistryItems($list) {
 
         $list.Add((New-CisItem @{
             Key = "reg:$id"; Code = 'reg'; Id = $id; Kind = 'Registre'; Tier = "$($r0.Tier)"; Family = $r0.Fam
-            Title = $r0.Title
+            Title = $r0.Title; Source = "$($r0.Src)"
             Setting = (@($rows | ForEach-Object { "$($_.Hive)\$($_.Path)\$($_.Name)  ($($_.Type))" }) -join "`n")
             Current = $cur; State = $state; DefaultTarget = $tgt; Target = $tgt
             CanEditTarget = ($rows.Count -eq 1 -and $r0.Type -in 'DWord', 'String' -and $ch -contains 'Appliquer')
@@ -614,7 +878,6 @@ function Add-DeleteItems($list) {
         $state = if (-not $rs.Readable) { 'NR' } elseif ($rs.Exists) { 'KO' } else { 'OK' }
         $black = ($ForbiddenIds -contains $dd.Id) -or (Test-Forbidden $dd.Hive $dd.Path $dd.Name)
         $gi = if ($black) { @{ Lock = 'noire'; Why = 'Liste noire du moteur.' } }
-              elseif ($dd.Tier -eq 9) { @{ Lock = 'score'; Why = $dd.Note } }
               else { @{ Lock = ''; Why = '' } }
         $ch = @($Dash); if ($gi.Lock -ne 'noire') { $ch += 'Appliquer' }
         $list.Add((New-CisItem @{
@@ -623,7 +886,7 @@ function Add-DeleteItems($list) {
             Current = $(if ($rs.Readable) { Format-Val $rs.Value } else { '(illisible sans élévation)' })
             State = $state; DefaultTarget = '(absente)'; Target = '(absente)'
             Lock = $gi.Lock; Guard = $gi.Why; Choices = $ch; Payload = $dd
-            Detail = "Appliquer = SUPPRIMER cette valeur : la règle Wazuh exige son absence.`n$($dd.Note)"
+            Detail = "Appliquer = SUPPRIMER cette valeur : la règle exige son absence.`n$($dd.Note)"
         }))
     }
 }
@@ -666,8 +929,8 @@ function Add-AuditItems($list) {
             }
         }
         $det = "Le script généré AJOUTE les indicateurs requis sans retirer ceux déjà actifs."
-        if (-not $script:Machine.English) {
-            $det += "`nWindows non anglais : la règle Wazuh compare la sortie d'auditpol à la chaîne anglaise « $wantEn » — ce contrôle reste en échec au scan même appliqué. Plafond de mesure connu, pas un trou de sécurité."
+        if ($script:Machine.Wazuh -and -not $script:Machine.English) {
+            $det += "`nWindows non anglais : la règle compare la sortie d'auditpol à la chaîne anglaise « $wantEn » — ce contrôle reste en échec au scan même appliqué. Plafond de mesure connu, pas un trou de sécurité."
         }
         $list.Add((New-CisItem @{
             Key = "aud:$($a.Id)"; Code = 'aud'; Id = $a.Id; Kind = 'Audit'; Tier = '1'; Family = 'audit'
@@ -730,7 +993,7 @@ function Add-OtherItems($list) {
 
     # -- TIER 3 : affiché, jamais automatisé
     foreach ($mm in $CisManual) {
-        $probe = $CisVBS | Where-Object { $_.Id -eq $mm.Id } | Select-Object -First 1
+        $probe = if ($mm.Path) { $mm } else { $CisVBS | Where-Object { $_.Id -eq $mm.Id } | Select-Object -First 1 }
         if (-not $probe -and $ExtraProbe.ContainsKey([int]$mm.Id)) { $probe = $ExtraProbe[[int]$mm.Id] }
         $cur = $Dash; $state = ''
         if ($probe) {
@@ -745,6 +1008,7 @@ function Add-OtherItems($list) {
             Key = "man:$($mm.Id)"; Code = 'man'; Id = $mm.Id; Kind = 'TIER 3'; Tier = '3'; Family = 'tier3'
             Title = $mm.Title; Setting = $(if ($probe) { "$($probe.Hive)\$($probe.Path)\$($probe.Name)" } else { '' })
             Current = $cur; State = $state; DefaultTarget = $Dash; Target = $Dash
+            Source = $(if ($mm.Id -ge 90000) { 'Microsoft' } else { '' })
             Lock = 'manuel'; Guard = $mm.Why; Choices = @($Dash); Detail = $det; Payload = $null
         }))
     }
@@ -774,7 +1038,7 @@ function Import-PosteState {
     Read-Machine
     $script:AuditMap = if ($isAdmin) { Read-AuditMap } else { $null }
     $script:AcctNow  = Read-AccountPolicy
-    $script:Score    = @{ Pass = 0; Total = 0 }
+    $script:Score    = @{ Pass = 0; Total = 0; Out = 0 }
     $list = New-Object System.Collections.Generic.List[object]
     Add-RegistryItems $list
     Add-DeleteItems   $list
@@ -806,8 +1070,16 @@ function Get-ProfileFlags($m) {
     if ($m.RDP)       { $f += 'RDP actif' }
     if ($m.Shares)    { $f += 'partages SMB' }
     if ($m.Xbox)      { $f += 'Xbox' }
+    if ($m.OneDrive)  { $f += 'OneDrive' }
     if ($m.Wazuh)     { $f += 'agent Wazuh' }
     return $f
+}
+
+# Un Windows plus récent que les règles : l'outil reste utilisable, mais il ne
+# connaît pas les réglages apparus depuis. On le dit, on ne devine pas.
+function Test-RulesOutdated {
+    $b = 0
+    return ([int]::TryParse("$($script:Machine.Build)", [ref]$b) -and $b -gt $RulesInfo.MaxBuild)
 }
 
 function Get-PosteText {
@@ -817,6 +1089,10 @@ function Get-PosteText {
     $L.Add("  $($m.Host) — $($m.OS) (build $($m.Build)), langue $($m.Culture)")
     $L.Add('  Détecté : ' + ((Get-ProfileFlags $m) -join ' | '))
     $L.Add('  Session : ' + $(if ($isAdmin) { 'administrateur — lecture complète' } else { "non élevée — politique d'audit et état BitLocker illisibles (BitLocker supposé actif, comme le moteur)" }))
+    $L.Add('')
+    $L.Add('RÈGLES')
+    $L.Add("  CIS v3.0.0 + $($RulesInfo.Baselines), arrêtées au $($RulesInfo.Date)")
+    if (Test-RulesOutdated) { $L.Add("  ATTENTION : Windows (build $($m.Build)) est plus récent que ces règles (build $($RulesInfo.MaxBuild)).") }
     $L.Add('')
     $L.Add('PILE CARTE À PUCE')
     $L.Add('  Profil carte à puce : ' + $(if ($CardMode) { "ACTIF — $CardReason" } else { "inactif — $CardReason" }))
@@ -834,8 +1110,13 @@ function Get-PosteText {
     $L.Add("LISTE NOIRE EFFECTIVE ($(@($ForbiddenIds).Count) contrôles) : " + ((@($ForbiddenIds) | Sort-Object) -join ', '))
     $L.Add('')
     $L.Add('ÉCARTÉS PAR UN GARDE-FOU SUR CE POSTE')
-    foreach ($it in ($script:Items | Where-Object { $_.Lock -in 'dur', 'usage', 'score', 'protege' } | Sort-Object Id)) {
+    foreach ($it in ($script:Items | Where-Object { $_.Lock -in 'dur', 'usage', 'protege' } | Sort-Object Id)) {
         $L.Add(('  [{0}] {1,-8} {2}' -f $it.IdText, $it.Lock, $it.Guard))
+    }
+    $L.Add('')
+    $L.Add('SANS OBJET SUR CE POSTE')
+    foreach ($g in ($script:Items | Where-Object { $_.Lock -eq 'objet' } | Group-Object Guard)) {
+        $L.Add("  $($g.Name) $((@($g.Group | ForEach-Object IdText)) -join ', ')")
     }
     $L.Add('')
     $L.Add('MOTEUR')
@@ -869,7 +1150,7 @@ function Get-Plan {
     foreach ($it in @($script:Items | Where-Object { $_.Pending } | Sort-Object Id, Key)) {
         $tag = "[$($it.IdText)]"
         if ($it.Choices -notcontains $it.Action) { $err.Add("$tag « $($it.Action) » n'est pas permis pour ce contrôle."); continue }
-        if ($it.Action -eq 'Appliquer' -and $it.Lock -in 'usage', 'score') { $warn.Add("$tag garde-fou passé outre : $($it.Guard)") }
+        if ($it.Action -eq 'Appliquer' -and $it.Lock -eq 'usage') { $warn.Add("$tag garde-fou passé outre : $($it.Guard)") }
         switch ($it.Code) {
             'reg' {
                 $rows = @($it.Payload)
@@ -1045,8 +1326,8 @@ function Get-OpState($o) {
             if ($null -ne $cur) {
                 switch ($o.Type) {
                     'Multi'  { $done = ((@($cur) -join '|') -eq $o.Data) }
-                    'String' { $done = ("$cur" -eq $o.Data) }
-                    default  { $done = ((ConvertTo-U32 $cur) -eq (ConvertTo-U32 $o.Data)) }
+                    'String' { $done = ($cur -is [string] -and $cur -eq $o.Data) }
+                    default  { $done = ($cur -isnot [string] -and (ConvertTo-U32 $cur) -eq (ConvertTo-U32 $o.Data)) }
                 }
             }
             return @{ Now = (Format-Val $cur); Done = $done }
@@ -1213,12 +1494,21 @@ $rb = New-Object System.Collections.Generic.List[string]
 $rb.Add('@echo off')
 $rb.Add("REM Retour arriere du CIS sur mesure du $ts ($TargetHost)")
 $rb.Add('REM A lancer dans une invite de commandes EN ADMINISTRATEUR.')
-$rb.Add('echo Restauration des cles de registre exportees...')
-$rb.Add('for %%f in ("%~dp0registry\*.reg") do reg import "%%f" >nul 2>&1')
-foreach ($o in @($regOps | Where-Object { $_.Op -eq 'reg-set' })) {
-    if ($null -eq (Get-RegValue $o.Hive $o.Path $o.Name)) {
-        $rb.Add(('reg delete "{0}\{1}" /v "{2}" /f >nul 2>&1' -f $o.Hive, $o.Path, $o.Name))
+if ($regOps.Count) {
+    # Les valeurs touchees, et elles seules ; les exports de cles entieres ne
+    # servent que d'archive. Sans ce fichier, pas de retour arriere : on s'arrete.
+    $restoreFile = Join-Path $backupDir 'valeurs-avant.reg'
+    try {
+        $restore = New-RestoreReg $regOps
+        [IO.File]::WriteAllText($restoreFile, $restore, [Text.Encoding]::Unicode)
+        if ([IO.File]::ReadAllText($restoreFile) -ne $restore) { throw 'relecture differente' }
+    } catch {
+        Write-Host "ARRET : retour arriere impossible a ecrire ($($_.Exception.Message)). Rien n'a ete modifie." -ForegroundColor Red
+        if ($transcript) { Stop-Transcript | Out-Null }
+        exit 5
     }
+    $rb.Add('echo Restauration des valeurs de registre...')
+    $rb.Add('reg import "%~dp0valeurs-avant.reg"')
 }
 foreach ($o in @($Ops | Where-Object { $_.Op -eq 'svc' })) {
     $st = Get-SvcStart $o.Service
@@ -1382,7 +1672,7 @@ function New-GeneratedScript($plan, $name) {
     })) -join "`r`n"
     $opsText   = (@($ops | ForEach-Object { '    ' + (ConvertTo-PsLiteral $_) }) -join "`r`n")
     $fvalsText = (@($ForbiddenValues | ForEach-Object { '    ' + (ConvertTo-PsLiteral $_) }) -join "`r`n")
-    $engineFn  = (@('Get-RegValue', 'Test-Forbidden', 'Get-SafetySnapshot', 'Compare-SafetySnapshot') |
+    $engineFn  = (@('Get-RegValue', 'Test-Forbidden', 'Get-SafetySnapshot', 'Compare-SafetySnapshot', 'New-RestoreReg') |
                   ForEach-Object { $script:EngineFn[$_] }) -join "`r`n`r`n"
 
     $t = $GeneratedTemplate
@@ -1471,6 +1761,134 @@ function Invoke-Preset([string[]]$tiers) {
 }
 
 # ============================================================================
+#  Sélection guidée : des questions sur l'usage, au lieu de paliers
+#
+#  Oui  -> les contrôles cités ne sont PAS choisis : ils gêneraient cet usage.
+#  Non  -> ils sont choisis, comme le reste des TIER 1 et 2.
+#  Auto  : réponse proposée, lue sur le poste ; dans le doute, oui.
+#  Libre : sur « non », lève aussi le garde-fou d'usage de ces contrôles. C'est
+#          réservé aux usages dont la perte se voit et se répare : jamais aux
+#          comptes, au code PIN, à BitLocker, à la caméra ni à OneDrive.
+#  Le TIER 3, la liste noire et les garde-fous durs restent hors d'atteinte.
+# ============================================================================
+$Questions = @(
+    @{ Cle = 'imprimante'; Groupe = 'Matériel'; Texte = 'Utilisez-vous une imprimante ?'; Auto = { $m.Printers }
+       Ids = 26088, 26211, 26213, 26246, 26251, 90050 }
+    @{ Cle = 'bluetooth'; Groupe = 'Matériel'; Texte = 'Utilisez-vous le Bluetooth (casque, souris, manette) ?'; Auto = { $m.Bluetooth }; Libre = $true
+       Ids = 26072, 26073, 26356 }
+    @{ Cle = 'camera'; Groupe = 'Matériel'; Texte = 'Utilisez-vous la caméra ?'; Auto = { $true }
+       Ids = 26352, 26452 }
+    @{ Cle = 'thunderbolt'; Groupe = 'Matériel'; Texte = "Utilisez-vous une station d'accueil ou un appareil Thunderbolt ?"; Auto = { $true }
+       Ids = 26231, 26232, 26233, 26260, 26351 }
+
+    @{ Cle = 'wificable'; Groupe = 'Réseau'; Texte = 'Utilisez-vous le Wi-Fi et le câble réseau en même temps ?'; Auto = { $m.Laptop }
+       Ids = 26206 }
+    @{ Cle = 'nas'; Groupe = 'Réseau'; Texte = 'Ouvrez-vous des dossiers partagés ou un NAS sur le réseau ?'; Auto = { $true }
+       Ids = 26031, 26041, 26176, 26192, 26193, 26195, 90012 }
+    @{ Cle = 'partages'; Groupe = 'Réseau'; Texte = 'Ce PC partage-t-il ses dossiers ou son imprimante ?'; Auto = { $m.Shares }
+       Ids = 26035, 26038, 26097, 26209, 90011 }
+    @{ Cle = 'connexion'; Groupe = 'Réseau'; Texte = "Partagez-vous la connexion Internet de ce PC (point d'accès) ?"; Auto = { $false }
+       Ids = 26107, 26199, 26200 }
+    @{ Cle = 'tv'; Groupe = 'Réseau'; Texte = 'Envoyez-vous des vidéos ou de la musique vers une TV ?'; Auto = { $false }
+       Ids = 26101, 26102, 26106 }
+    @{ Cle = 'parefeu'; Groupe = 'Réseau'; Texte = "Voulez-vous que le pare-feu vous demande avant de bloquer un nouveau logiciel ?"; Auto = { $true }
+       Ids = 26125, 26132 }
+    @{ Cle = 'distance'; Groupe = 'Réseau'; Texte = 'Utilisez-vous le Bureau à distance ?'; Auto = { $m.RDP }
+       Ids = 26091, 26092, 26093, 26223, 26414, 26415, 26418, 26421, 26428, 26429 }
+
+    @{ Cle = 'comptems'; Groupe = 'Comptes et fichiers'; Texte = 'Utilisez-vous un compte Microsoft (Windows, Office, Xbox) ?'; Auto = { $true }
+       Ids = 26008, 26387 }
+    @{ Cle = 'onedrive'; Groupe = 'Comptes et fichiers'; Texte = 'Utilisez-vous OneDrive ?'; Auto = { $m.OneDrive }
+       Ids = 26411 }
+    @{ Cle = 'pin'; Groupe = 'Comptes et fichiers'; Texte = 'Ouvrez-vous la session avec un code PIN ?'; Auto = { $true }
+       Ids = 26278 }
+    @{ Cle = 'simple'; Groupe = 'Comptes et fichiers'; Texte = "Voulez-vous garder une ouverture de session simple (nom affiché, sans Ctrl+Alt+Suppr ni message) ?"; Auto = { $true }
+       Ids = 26022, 26023, 26026, 26027 }
+    @{ Cle = 'standard'; Groupe = 'Comptes et fichiers'; Texte = "Un compte non administrateur installe-t-il des logiciels ?"; Auto = { $false }
+       Ids = 26066, 26297 }
+
+    @{ Cle = 'store'; Groupe = 'Applications'; Texte = 'Utilisez-vous le Microsoft Store ?'; Auto = { $true }
+       Ids = 26109, 26245, 26412, 26439, 26440 }
+    @{ Cle = 'winget'; Groupe = 'Applications'; Texte = 'Installez-vous des logiciels avec winget ?'; Auto = { $false }
+       Ids = 26369, 26370, 26371, 26372 }
+    @{ Cle = 'jeux'; Groupe = 'Applications'; Texte = 'Jouez-vous sur ce PC (Xbox, manette, jeu en ligne) ?'; Auto = { $m.Xbox }; Libre = $true
+       Ids = 26112, 26113, 26114, 26115, 26133, 26451 }
+    @{ Cle = 'notifications'; Groupe = 'Applications'; Texte = 'Voulez-vous garder les notifications (Teams, Outlook, messageries) ?'; Auto = { $true }; Libre = $true
+       Ids = 26108, 26220 }
+    @{ Cle = 'telephone'; Groupe = 'Applications'; Texte = 'Reliez-vous ce PC à un téléphone ou à un autre PC ?'; Auto = { $false }
+       Ids = 26243, 26279, 26386 }
+    @{ Cle = 'localisation'; Groupe = 'Applications'; Texte = 'Utilisez-vous la localisation (cartes, météo) ?'; Auto = { $false }; Libre = $true
+       Ids = 26075, 26076, 26385, 26436 }
+    @{ Cle = 'voix'; Groupe = 'Applications'; Texte = 'Utilisez-vous la dictée ou les commandes vocales ?'; Auto = { $false }
+       Ids = 26168, 26298 }
+    @{ Cle = 'widgets'; Groupe = 'Applications'; Texte = 'Utilisez-vous les widgets et la recherche en ligne de Windows ?'; Auto = { $false }
+       Ids = 26432, 26437, 26444 }
+    @{ Cle = 'ia'; Groupe = 'Applications'; Texte = "Utilisez-vous l'IA de Windows (Recall, Click to Do, Paint) ?"; Auto = { $false }
+       Ids = 90060, 90061, 90062, 90063, 90064, 90065, 90066 }
+    @{ Cle = 'anciens'; Groupe = 'Applications'; Texte = 'Utilisez-vous des macros Office ou de vieux logiciels ?'; Auto = { $false }
+       Ids = 26391, 90040, 90042, 90051, 90052 }
+    @{ Cle = 'dev'; Groupe = 'Applications'; Texte = 'Utilisez-vous Linux (WSL), SSH ou la commande sudo ?'; Auto = { $m.WSL -or $m.SSHD }
+       Ids = 26080, 26083, 90015 }
+)
+# Jamais choisi par la sélection guidée : couper l'IPv6 peut gêner l'accès à
+# Internet, et aucune question simple ne permet d'en juger. Reste à la main.
+$GuidedNever = @(26203)
+
+# « Protéger sans rien changer » : tout ce qui renforce le poste sans se remarquer.
+function Test-Quiet($it) {
+    return ((-not $it.Impact -or $QuietOk -contains $it.Id) -and $GuidedNever -notcontains $it.Id)
+}
+
+function Invoke-Quiet {
+    $script:Bulk = $true; $n = 0; $left = 0
+    try {
+        foreach ($it in $script:Items) {
+            if ($it.Action -eq 'Appliquer') { $it.Action = $Dash }
+            if ($it.Code -notin 'reg', 'del', 'svc', 'aud', 'acc', 'guest', 'ban') { continue }
+            if ($it.Action -ne $Dash -or $it.Tier -notin '1', '2' -or $it.Lock) { continue }
+            if ($it.State -eq 'OK' -or ($it.State -eq 'NR' -and $it.Code -ne 'aud')) { continue }
+            if ($it.Choices -notcontains 'Appliquer') { continue }
+            if (-not (Test-Quiet $it)) { $left++; continue }
+            $it.Action = 'Appliquer'; $n++
+        }
+    } finally { $script:Bulk = $false }
+    return @{ Chosen = $n; Left = $left }
+}
+
+function Get-GuidedDefaults {
+    $m = $script:Machine
+    $h = @{}
+    foreach ($q in $Questions) { $h[$q.Cle] = [bool](& $q.Auto) }
+    return $h
+}
+
+function Invoke-Guided([hashtable]$answers) {
+    $keep = @{}; $free = @{}
+    foreach ($id in $GuidedNever) { $keep[$id] = $true }
+    foreach ($q in $Questions) {
+        # Une question sans réponse vaut « oui » : on ne casse pas un usage par oubli.
+        $yes = -not $answers.ContainsKey($q.Cle) -or $answers[$q.Cle]
+        foreach ($id in $q.Ids) {
+            if ($yes) { $keep[$id] = $true } elseif ($q.Libre) { $free[$id] = $true }
+        }
+    }
+    $script:Bulk = $true; $n = 0; $left = 0
+    try {
+        foreach ($it in $script:Items) {
+            if ($it.Action -eq 'Appliquer') { $it.Action = $Dash }
+            if ($it.Code -notin 'reg', 'del', 'svc', 'aud', 'acc', 'guest', 'ban') { continue }
+            if ($it.Action -ne $Dash -or $it.Tier -notin '1', '2') { continue }
+            if ($it.State -eq 'OK' -or ($it.State -eq 'NR' -and $it.Code -ne 'aud')) { continue }
+            if ($it.Choices -notcontains 'Appliquer') { continue }
+            if ($keep[$it.Id]) { $left++; continue }
+            if ($it.Lock -and -not ($it.Lock -eq 'usage' -and $free[$it.Id])) { continue }
+            $it.Action = 'Appliquer'; $n++
+        }
+    } finally { $script:Bulk = $false }
+    return @{ Chosen = $n; Left = $left }
+}
+
+# ============================================================================
 #  Mode vérification sans fenêtre
 # ============================================================================
 if ($SelfTest) {
@@ -1478,7 +1896,7 @@ if ($SelfTest) {
     Write-Host ("Moteur   : {0} (SHA-256 {1})" -f $script:EnginePath, $script:EngineSha.Substring(0, 16))
     Write-Host ("Poste    : {0} | admin={1} | carte={2} ({3})" -f $env:COMPUTERNAME, $isAdmin, $CardMode, $CardReason)
     Write-Host ("Profil   : {0}" -f ((Get-ProfileFlags $script:Machine) -join ' | '))
-    Write-Host ("Score    : {0}/{1} (estimation -Verify)" -f $script:Score.Pass, $script:Score.Total)
+    Write-Host ("En place : {0}/{1}, {2} sans objet (même calcul que -Verify)" -f $script:Score.Pass, $script:Score.Total, $script:Score.Out)
     Write-Host ("Contrôles: {0}" -f $script:Items.Count)
     $script:Items | Group-Object Kind | Sort-Object Name | ForEach-Object {
         $g = $_.Group
@@ -1489,9 +1907,15 @@ if ($SelfTest) {
     Write-Host 'Verrous :'
     $script:Items | Where-Object Lock | Group-Object Lock | ForEach-Object { Write-Host ("  {0,-8} {1}" -f $_.Name, (($_.Group | ForEach-Object IdText) -join ' ')) }
 
+    # Un impact écrit pour un contrôle que le moteur n'a plus ne s'afficherait
+    # jamais : on le dit, et l'auto-test échoue.
+    $known   = @($script:Items | ForEach-Object Id)
+    $orphans = @($ImpactById.Keys | Where-Object { $known -notcontains $_ } | Sort-Object)
+    Write-Host ("Impacts  : {0} contrôle(s) renseigné(s), {1} orphelin(s) {2}" -f @($script:Items | Where-Object Impact).Count, $orphans.Count, ($orphans -join ' '))
+
     # Inventaire complet, pour relire le poste hors de la fenêtre.
     $csv = Join-Path $SelfTest ("inventaire-{0}.csv" -f $env:COMPUTERNAME)
-    $script:Items | Select-Object Id, Kind, Tier, Family, State, Lock, Current, Target, Title, Guard, Setting |
+    $script:Items | Select-Object Id, Kind, Tier, Family, State, Lock, Current, Target, Title, Guard, Impact, Source, Setting |
         Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8 -Delimiter ';'
     Write-Host "Inventaire : $csv"
 
@@ -1510,6 +1934,25 @@ if ($SelfTest) {
         }
         exit 0
     }
+
+    # Sélection guidée : « oui » partout doit écarter tout ce que citent les
+    # questions ; « non » partout ne doit toucher ni garde-fou dur, ni garde-fou
+    # d'usage hors des questions libres.
+    $qIds  = @($Questions | ForEach-Object { $_.Ids }) + $GuidedNever
+    $qBad  = @($qIds | Where-Object { $known -notcontains $_ }) + @($qIds | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
+    $all   = @{}; $none = @{}; foreach ($q in $Questions) { $all[$q.Cle] = $true; $none[$q.Cle] = $false }
+    $gYes  = Invoke-Guided $all
+    $qBad += @($script:Items | Where-Object { $_.Action -eq 'Appliquer' -and $qIds -contains $_.Id } | ForEach-Object IdText)
+    $gNo   = Invoke-Guided $none
+    $libre = @($Questions | Where-Object { $_.Libre } | ForEach-Object { $_.Ids })
+    $qBad += @($script:Items | Where-Object { $_.Action -eq 'Appliquer' -and $_.Lock -and $libre -notcontains $_.Id } | ForEach-Object IdText)
+    $gAuto = Invoke-Guided (Get-GuidedDefaults)
+    $gQ    = Invoke-Quiet
+    $qBad += @($script:Items | Where-Object { $_.Action -eq 'Appliquer' -and (-not (Test-Quiet $_) -or $_.Lock) } | ForEach-Object IdText)
+    $qBad += @($script:Items | Where-Object { $_.Kind -eq 'Registre' -and $_.Tier -eq '1' -and $_.Impact -and $QuietOk -notcontains $_.Id } | ForEach-Object { "tier1:$($_.IdText)" })
+    Write-Host ("Discrète : {0} réglage(s) sans gêne, {1} laissé(s) de côté" -f $gQ.Chosen, $gQ.Left)
+    Write-Host ("Guidée   : {0} questions ; oui partout {1}, réponses proposées {2}, non partout {3} ; {4} défaut(s) {5}" -f $Questions.Count, $gYes.Chosen, $gAuto.Chosen, $gNo.Chosen, $qBad.Count, ($qBad -join ' '))
+    foreach ($i in $script:Items) { $i.Action = $Dash }
 
     $n = Invoke-Preset @('1', '2')
 
@@ -1540,7 +1983,7 @@ if ($SelfTest) {
     Write-Host (Get-PosteText)
     # Le code de sortie sert à la CI : un profil qui ne revient pas à l'identique,
     # une erreur de plan ou un script généré invalide font échouer l'auto-test.
-    $fail = ($saved -ne $again) -or @($plan.Err).Count -or @($pe).Count
+    $fail = ($saved -ne $again) -or @($plan.Err).Count -or @($pe).Count -or $orphans.Count -or $qBad.Count
     exit $(if ($fail) { 1 } else { 0 })
 }
 
@@ -1599,7 +2042,7 @@ $Xaml = @'
     <Border Grid.Row="0" Background="#111827" Padding="18,12">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <StackPanel Margin="0,0,18,0" ToolTip="Même calcul que Harden-Windows-CIS.ps1 -Verify : registre et services, hors audit et TIER 3.">
+          <StackPanel Margin="0,0,18,0" ToolTip="Part des réglages applicables déjà en place : registre et services, hors audit, TIER 3 et réglages sans objet.">
             <TextBlock x:Name="ScoreText" Foreground="White" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Right" Text="…"/>
             <TextBlock x:Name="ScoreSub" Foreground="#9CA3AF" FontSize="11" HorizontalAlignment="Right"/>
             <ProgressBar x:Name="ScoreBar" Height="5" Width="220" Margin="0,5,0,0" Minimum="0" Maximum="100"
@@ -1630,7 +2073,7 @@ $Xaml = @'
         <WrapPanel VerticalAlignment="Center">
           <TextBlock Text="Rechercher" Style="{StaticResource Label}" Margin="0,0,6,0"/>
           <TextBox x:Name="Search" Width="230" Padding="4,3" VerticalContentAlignment="Center"
-                   ToolTip="ID, titre, clé de registre, famille, raison d'un garde-fou…"/>
+                   ToolTip="ID, titre, clé de registre, famille, garde-fou, impact (Bluetooth, Store…)"/>
           <TextBlock Text="Type" Style="{StaticResource Label}"/>
           <ComboBox x:Name="FKind" Width="130"/>
           <TextBlock Text="Famille" Style="{StaticResource Label}"/>
@@ -1674,6 +2117,9 @@ $Xaml = @'
                   <DataTrigger Binding="{Binding Lock}" Value="noire">
                     <Setter Property="Foreground" Value="#9CA3AF"/>
                   </DataTrigger>
+                  <DataTrigger Binding="{Binding Lock}" Value="objet">
+                    <Setter Property="Foreground" Value="#9CA3AF"/>
+                  </DataTrigger>
                   <DataTrigger Binding="{Binding Lock}" Value="manuel">
                     <Setter Property="Foreground" Value="#9CA3AF"/>
                   </DataTrigger>
@@ -1681,7 +2127,7 @@ $Xaml = @'
               </Style>
             </DataGrid.RowStyle>
             <DataGrid.Columns>
-              <DataGridTemplateColumn Header="Action" Width="112" SortMemberPath="Action">
+              <DataGridTemplateColumn Header="Action" Width="98" SortMemberPath="Action">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <ComboBox ItemsSource="{Binding Choices}" IsEnabled="{Binding CanAct}" Height="23" FontSize="12"
@@ -1690,19 +2136,19 @@ $Xaml = @'
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTextColumn Header="ID" Binding="{Binding IdText}" Width="56" IsReadOnly="True" SortMemberPath="Id"/>
-              <DataGridTextColumn Header="Type" Binding="{Binding Kind}" Width="88" IsReadOnly="True"/>
+              <DataGridTextColumn Header="ID" Binding="{Binding IdText}" Width="50" IsReadOnly="True" SortMemberPath="Id"/>
+              <DataGridTextColumn Header="Type" Binding="{Binding Kind}" Width="74" IsReadOnly="True"/>
               <DataGridTextColumn Header="Palier" Binding="{Binding Tier}" Width="50" IsReadOnly="True"/>
-              <DataGridTextColumn Header="Famille" Binding="{Binding Family}" Width="98" IsReadOnly="True"/>
+              <DataGridTextColumn Header="Famille" Binding="{Binding Family}" Width="86" IsReadOnly="True"/>
               <DataGridTemplateColumn Header="Contrôle" Width="*" SortMemberPath="Title">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
-                    <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis"
+                    <TextBlock Text="{Binding ShortTitle}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" Margin="4,0"/>
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Actuel" Width="130" SortMemberPath="Current">
+              <DataGridTemplateColumn Header="Actuel" Width="84" SortMemberPath="Current">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding Current}" ToolTip="{Binding Current}" TextTrimming="CharacterEllipsis"
@@ -1710,7 +2156,7 @@ $Xaml = @'
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Cible" Width="130" SortMemberPath="Target">
+              <DataGridTemplateColumn Header="Cible" Width="84" SortMemberPath="Target">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBox Text="{Binding Target, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" IsEnabled="{Binding CanEditTarget}"
@@ -1755,11 +2201,29 @@ $Xaml = @'
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Garde-fou" Width="136" SortMemberPath="Lock">
+              <DataGridTemplateColumn Header="Garde-fou" Width="112" SortMemberPath="Lock">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding LockLabel}" ToolTip="{Binding Guard}" VerticalAlignment="Center" Margin="4,0"
                                TextTrimming="CharacterEllipsis" Foreground="#B45309"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="Impact possible" Width="270" SortMemberPath="Impact">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Impact}" ToolTip="{Binding Impact}" VerticalAlignment="Center" Margin="4,0"
+                               TextTrimming="CharacterEllipsis">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Impact}" Value="">
+                              <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
@@ -1800,10 +2264,12 @@ $Xaml = @'
     <Border Grid.Row="3" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0" Padding="14,10" Margin="0,10,0,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button x:Name="BtnPreset" Content="Présélection…"/>
+          <Button x:Name="BtnGuide" Content="Assistant…" Style="{StaticResource Primary}"
+                  ToolTip="Quelques questions sur l'usage de ce PC, puis les réglages qui conviennent."/>
+          <Button x:Name="BtnPreset" Content="Paliers…" ToolTip="TIER 1, ou TIER 1 et 2, comme le moteur."/>
           <Button x:Name="BtnClear" Content="Tout désélectionner"/>
-          <Button x:Name="BtnLoad" Content="Charger un profil…"/>
-          <Button x:Name="BtnSave" Content="Enregistrer le profil…"/>
+          <Button x:Name="BtnLoad" Content="Charger…" ToolTip="Charger un profil de choix"/>
+          <Button x:Name="BtnSave" Content="Enregistrer…" ToolTip="Enregistrer les choix dans un profil"/>
           <Button x:Name="BtnExport" Content="Générer le script…"/>
           <Button x:Name="BtnSimulate" Content="Simuler"/>
           <Button x:Name="BtnApply" Content="Appliquer en administrateur…" Style="{StaticResource Primary}"/>
@@ -1823,7 +2289,7 @@ $script:Window = [Windows.Markup.XamlReader]::Load($reader)
 $script:ui = @{}
 foreach ($n in 'ScoreText','ScoreSub','ScoreBar','AdminBadge','AdminText','BtnElevate','TitleText','ProfileText','EngineText',
                'ShownText','BtnRefresh','Search','FKind','FFam','FTier','FState','Grid','DetailHint','PosteBox',
-               'BtnPreset','BtnClear','BtnLoad','BtnSave','BtnExport','BtnSimulate','BtnApply','PendingText','Status') {
+               'BtnGuide','BtnPreset','BtnClear','BtnLoad','BtnSave','BtnExport','BtnSimulate','BtnApply','PendingText','Status') {
     $script:ui[$n] = $script:Window.FindName($n)
 }
 $script:Bulk  = $false
@@ -1890,11 +2356,13 @@ function Update-Header {
     $script:ui.TitleText.Text = "Console CIS — $($m.Host)$suffix"
     $script:ui.ProfileText.Text = "$($m.OS) · build $($m.Build) · " + ((Get-ProfileFlags $m) -join ' · ')
     $script:ui.EngineText.Text = "Moteur $(Split-Path $script:EnginePath -Leaf) · SHA-256 $($script:EngineSha.Substring(0, 16))… · $($script:EngineDate.ToString('yyyy-MM-dd')) · console $ConsoleVersion"
+    $script:ui.EngineText.Text += " · règles du $($RulesInfo.Date)"
+    if (Test-RulesOutdated) { $script:ui.EngineText.Text += " — PLUS ANCIENNES QUE CE WINDOWS" }
     if ($script:IsPortable) { $script:ui.EngineText.Text += " · données : $script:OutDir" }
     $s = $script:Score
     $pct = [math]::Round(100 * $s.Pass / [math]::Max($s.Total, 1))
     $script:ui.ScoreText.Text = "$pct %"
-    $script:ui.ScoreSub.Text = "$($s.Pass) / $($s.Total) contrôles — estimation -Verify"
+    $script:ui.ScoreSub.Text = "$($s.Pass) en place · $($s.Total - $s.Pass) à examiner · $($s.Out) sans objet"
     $script:ui.ScoreBar.Value = $pct
     $bc = New-Object System.Windows.Media.BrushConverter
     if ($isAdmin) {
@@ -1951,7 +2419,8 @@ function Update-All {
         Set-Combo $script:ui.FTier  (@('Tous les paliers') + @($script:Items | ForEach-Object Tier | Sort-Object -Unique))
         if (-not $script:ui.FState.ItemsSource) {
             Set-Combo $script:ui.FState @('Tous les états', 'Non conformes', 'Conformes', 'Illisibles', 'Actions choisies',
-                                          'Cibles modifiées', 'Écartés par un garde-fou', 'Liste noire et TIER 3')
+                                          'Cibles modifiées', 'Écartés par un garde-fou', 'Liste noire et TIER 3',
+                                          'Apports de Microsoft', 'Sans objet sur ce poste')
         }
         Update-Header
         Update-View
@@ -1971,7 +2440,7 @@ $script:FilterPred = [Predicate[object]]{
     $ui = $script:ui
     $q = "$($ui.Search.Text)".Trim()
     if ($q) {
-        $hay = "$($o.Id) $($o.Title) $($o.Setting) $($o.Family) $($o.Guard) $($o.Current)"
+        $hay = "$($o.Id) $($o.Title) $($o.Setting) $($o.Family) $($o.Guard) $($o.Impact) $($o.Current)"
         if ($hay.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
     }
     if ($ui.FKind.SelectedIndex -gt 0 -and $o.Kind   -ne $ui.FKind.SelectedItem) { return $false }
@@ -1983,8 +2452,10 @@ $script:FilterPred = [Predicate[object]]{
         3 { return ($o.State -eq 'NR') }
         4 { return [bool]$o.Pending }
         5 { return [bool]$o.IsCustom }
-        6 { return ($o.Lock -in 'usage', 'dur', 'score', 'protege') }
+        6 { return ($o.Lock -in 'usage', 'dur', 'protege') }
         7 { return ($o.Lock -in 'noire', 'manuel') }
+        8 { return [bool]$o.Source }
+        9 { return ($o.Lock -eq 'objet') }
     }
     return $true
 }
@@ -2064,6 +2535,100 @@ foreach ($p in @(
 }
 $script:ui.BtnPreset.ContextMenu = $presetMenu
 $script:ui.BtnPreset.Add_Click({ $script:ui.BtnPreset.ContextMenu.PlacementTarget = $script:ui.BtnPreset; $script:ui.BtnPreset.ContextMenu.IsOpen = $true })
+
+# Fenêtre des questions. Rend les réponses, ou $null si elle est fermée.
+$script:Answers = $null
+function New-GuideWindow([hashtable]$answers) {
+    $x = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Assistant" Width="860" Height="800" MinWidth="620" MinHeight="420"
+        WindowStartupLocation="CenterOwner" Background="White" FontFamily="Segoe UI" FontSize="14" ShowInTaskbar="False">
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Margin="22,18,22,8">
+      <TextBlock Text="Comment protéger ce PC ?" FontSize="20" FontWeight="SemiBold"/>
+      <Border Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="5" Padding="14,10" Margin="0,10,0,14">
+        <DockPanel>
+          <Button x:Name="Quiet" DockPanel.Dock="Right" Content="Protéger sans rien changer" Padding="16,8" Margin="14,0,0,0"
+                  VerticalAlignment="Center" Background="#15803D" Foreground="White" BorderBrush="#15803D"/>
+          <TextBlock TextWrapping="Wrap" VerticalAlignment="Center"
+                     Text="Le plus simple. Seulement les réglages qui renforcent la sécurité sans changer vos habitudes : ni Ctrl+Alt+Suppr, ni mot de passe plus long, ni appareil récent bloqué."/>
+        </DockPanel>
+      </Border>
+      <TextBlock Text="Ou aller plus loin, en répondant à quelques questions" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock TextWrapping="Wrap" Foreground="#4B5563" Margin="0,6,0,0"
+                 Text="Répondez oui à ce dont vous vous servez : les réglages qui pourraient le gêner ne seront pas choisis. Les réponses proposées viennent de la lecture du poste. Rien n'est appliqué à cette étape."/>
+    </StackPanel>
+    <Border DockPanel.Dock="Bottom" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0" Padding="22,12">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="Cancel" Content="Annuler" IsCancel="True" Padding="16,7" Margin="0,0,8,0"/>
+        <Button x:Name="Ok" Content="Choisir les réglages" IsDefault="True" Padding="16,7" Background="#1D4ED8" Foreground="White"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="22,0"><StackPanel x:Name="List"/></ScrollViewer>
+  </DockPanel>
+</Window>
+'@
+    $w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader ([xml]$x)))
+    $list = $w.FindName('List')
+    $bc   = New-Object System.Windows.Media.BrushConverter
+    $radios = @{}; $group = ''
+    foreach ($q in $Questions) {
+        if ($q.Groupe -ne $group) {
+            $group = $q.Groupe
+            $h = New-Object System.Windows.Controls.TextBlock
+            $h.Text = $group; $h.FontWeight = 'SemiBold'; $h.Margin = '0,14,0,4'; $h.Foreground = $bc.ConvertFromString('#1D4ED8')
+            [void]$list.Children.Add($h)
+        }
+        $row = New-Object System.Windows.Controls.DockPanel
+        $row.Margin = '0,4,0,4'
+        $opts = New-Object System.Windows.Controls.StackPanel
+        $opts.Orientation = 'Horizontal'
+        [System.Windows.Controls.DockPanel]::SetDock($opts, 'Right')
+        foreach ($v in 'Oui', 'Non') {
+            $r = New-Object System.Windows.Controls.RadioButton
+            $r.Content = $v; $r.GroupName = $q.Cle; $r.Margin = '18,0,0,0'; $r.VerticalAlignment = 'Center'
+            $r.IsChecked = ($answers[$q.Cle] -eq ($v -eq 'Oui'))
+            [System.Windows.Automation.AutomationProperties]::SetName($r, "$($q.Texte) $v")
+            if ($v -eq 'Oui') { $radios[$q.Cle] = $r }
+            [void]$opts.Children.Add($r)
+        }
+        $t = New-Object System.Windows.Controls.TextBlock
+        $t.Text = $q.Texte; $t.TextWrapping = 'Wrap'; $t.VerticalAlignment = 'Center'
+        [void]$row.Children.Add($opts); [void]$row.Children.Add($t); [void]$list.Children.Add($row)
+    }
+    $w.Tag = $radios
+    $w.FindName('Ok').Add_Click({ [System.Windows.Window]::GetWindow($this).DialogResult = $true })
+    $w.FindName('Quiet').Add_Click({
+        $me = [System.Windows.Window]::GetWindow($this)
+        $me.Tag = $null          # pas de réponses : c'est le choix « sans rien changer »
+        $me.DialogResult = $true
+    })
+    return $w
+}
+
+$script:ui.BtnGuide.Add_Click({
+    Invoke-Safe {
+        $start = if ($script:Answers) { $script:Answers } else { Get-GuidedDefaults }
+        $w = New-GuideWindow $start
+        $w.Owner = $script:Window
+        if (-not $w.ShowDialog()) { return }
+        if ($w.Tag) {
+            $script:Answers = @{}
+            foreach ($k in $w.Tag.Keys) { $script:Answers[$k] = [bool]$w.Tag[$k].IsChecked }
+            $r = Invoke-Guided $script:Answers
+            $see = @($script:Items | Where-Object { $_.Action -eq 'Appliquer' -and -not (Test-Quiet $_) }).Count
+            $msg = "$($r.Chosen) réglage(s) choisi(s), $($r.Left) laissé(s) de côté pour vos usages. $see peuvent se remarquer : voir la colonne « Impact possible »."
+        } else {
+            $r = Invoke-Quiet
+            $msg = "$($r.Chosen) réglage(s) choisi(s), sans effet sur vos habitudes. $($r.Left) autres sont laissés de côté."
+        }
+        Update-Footer
+        $script:ui.FState.SelectedIndex = 4
+        Update-View
+        Set-Status "$msg Rien n'est encore appliqué."
+    }
+})
 
 $script:ui.BtnClear.Add_Click({
     Invoke-Safe {

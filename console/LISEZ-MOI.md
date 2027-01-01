@@ -12,12 +12,18 @@ en cours.
 
 ## Ce qu'on y fait
 
-1. **Voir** chaque contrôle : valeur en place, conformité au sens de la règle Wazuh, garde-fou.
-   Le score affiché est **exactement** celui de `Harden-Windows-CIS.ps1 -Verify`.
+1. **Voir** chaque contrôle : valeur en place, conformité, garde-fou, et **impact possible** — ce que
+   l'utilisateur peut remarquer, en quelques mots. Une case vide veut dire « pas d'effet courant
+   répertorié », pas « aucun risque ». Le décompte affiché est celui de `Harden-Windows-CIS.ps1 -Verify`.
+   Le filtre **État** isole les **apports de Microsoft** et ce qui est **sans objet** sur ce poste.
 2. **Choisir**, ligne par ligne : `Appliquer`, `Retirer` (retour à « non configuré »), ou rien.
    La colonne **Cible** est modifiable pour les réglages simples ; une valeur hors tolérance CIS
    est acceptée, mais signalée avant la génération.
-3. **Présélection** : ce que ferait `-Apply` (TIER 1) ou `-Apply -IncludeOptional` (TIER 1+2),
+3. **Assistant…**, le plus simple : « Protéger sans rien changer » ne choisit que ce qui ne se remarque
+   pas ; les questions écartent ce qui gênerait un usage déclaré. Un « non » au Bluetooth, aux jeux, aux
+   notifications ou à la localisation lève aussi leur garde-fou ; jamais ceux des comptes, du code PIN,
+   de BitLocker, de la caméra ou de OneDrive.
+   **Paliers…** : ce que ferait `-Apply` (TIER 1) ou `-Apply -IncludeOptional` (TIER 1+2),
    limité aux contrôles **non conformes** et **sans garde-fou**.
 4. **Enregistrer / charger un profil** (`.json`) : les choix se retrouvent d'une session à l'autre.
 5. **Générer le script**, **Simuler** (fenêtre séparée, rien n'est écrit) ou **Appliquer en
@@ -31,6 +37,7 @@ en cours.
 | Garde-fou dur (carte à puce, veille S3) | `Appliquer` absent ; `Retirer` seulement | — |
 | Garde-fou d'usage (imprimante, Bluetooth, BitLocker…) | permis, **confirmation qui les énumère** | — |
 | TIER 3 | affiché avec sa raison, pas d'action | — |
+| Sans objet (version, édition, domaine) | affiché avec sa raison, `Appliquer` absent | — |
 | Autre poste | — | refus code 3 sans `-AnyHost` |
 
 ## Le script généré
@@ -50,7 +57,8 @@ veut pas dire « défaut ») ; retirer une valeur de stratégie déclenche `gpup
 
 ## Ce qui a été éprouvé, et ce qui ne l'a pas été
 
-- **Application réelle en administrateur** : un poste Windows 11 (build 26200, en français,
+- **Version 1.4** : vérifiée en lecture seule et en simulation, **pas encore appliquée**.
+- **Application réelle en administrateur** (versions 1.1 à 1.3) : un poste Windows 11 (build 26200, en français,
   session ouverte par carte à puce), en mode portable depuis un dossier local, les 26 et
   27/09/2026 — cinq applications puis un retrait, score passé de **326 à 440/447**. C'est ce
   passage qui a révélé le défaut corrigé en 1.2 (une console non élevée annonçait « aucune

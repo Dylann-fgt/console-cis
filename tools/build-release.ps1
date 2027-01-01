@@ -25,7 +25,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $OutDir) { $OutDir = Join-Path $root 'dist' }
 
-$m = Select-String -LiteralPath (Join-Path $root 'console\Console-CIS.ps1') -Pattern "^\`$ConsoleVersion\s*=\s*'([0-9.]+)'" |
+$m = Select-String -LiteralPath (Join-Path $root 'console\Console-CIS.ps1') -Pattern "^\`$ConsoleVersion\s*=\s*'([0-9.]+(?:-[a-z0-9]+)?)'" |
      Select-Object -First 1
 if (-not $m) { throw 'version introuvable dans console\Console-CIS.ps1 ($ConsoleVersion)' }
 $ver  = $m.Matches[0].Groups[1].Value

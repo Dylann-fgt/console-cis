@@ -3,10 +3,12 @@
     Durcissement CIS de Windows 11, avec garde-fous d'usage et retour arriere.
 
 .DESCRIPTION
-    Applique le CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0 tel que le
-    verifie le module SCA de Wazuh (cis_win11_enterprise.yml, 482 controles).
-    Chemin, nom et donnee de chaque reglage sont repris textuellement de la
-    regle Wazuh : aucune valeur n'est devinee.
+    Applique le CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0 (482
+    controles), corrige et complete par les recommandations de securite de
+    Microsoft pour Windows 11 24H2, 25H2 et 26H2. Chemin, nom et donnee de
+    chaque reglage viennent des fichiers de regles : aucun n'est devine.
+    Un reglage que la version ou l'edition de Windows ne gere pas est declare
+    sans objet. Wazuh n'est pas necessaire.
 
     Sans -Apply, le script SIMULE : il lit le poste et dit ce qu'il ferait.
     Avec -Apply, il sauvegarde AVANT d'ecrire (point de restauration, export
@@ -23,12 +25,10 @@
       TIER 2   -Apply -IncludeOptional   services, ASR, Store, winget, veille,
                                          RDP, banniere... visibles a l'usage
       TIER 3   jamais automatique        liste en fin de rapport, avec la raison
-      Score    -ScoreOnly                controles qui font gagner du score en
-                                         degradant la securite reelle
 
     GARDE-FOUS D'USAGE -- -IgnoreGuards passe outre
       Imprimante, Bluetooth, webcam, WSL, SSH, RDP, partages, geolocalisation,
-      Xbox, notifications, BitLocker, LAPS, compte Microsoft, code PIN.
+      Xbox, notifications, BitLocker, LAPS, compte Microsoft, code PIN, OneDrive.
 
     GARDE-FOUS DURS -- -IgnoreGuards ne les leve PAS
       Carte a puce. Si le poste ouvre sa session par carte a puce grace a un
@@ -57,7 +57,7 @@
     Ajoute le TIER 2 (services, ASR, Store, veille, RDP, banniere...).
 
 .PARAMETER Verify
-    Lit le poste et estime le score CIS, sans Wazuh et sans rien ecrire. Ne
+    Lit le poste et dit ce qui est en place, sans rien ecrire. Ne
     demande pas l'elevation ; quelques cles et l'etat BitLocker restent alors
     illisibles (BitLocker est suppose actif).
 
@@ -80,10 +80,6 @@
     26192 : desactiver NetBIOS partout (0) au lieu des seuls reseaux publics
     (2). Peut casser la decouverte de NAS et d'imprimantes.
 
-.PARAMETER ScoreOnly
-    Applique aussi les controles qui font gagner du score en degradant la
-    securite reelle (26389 : couper la protection cloud de Defender).
-
 .PARAMETER IgnoreGuards
     Applique meme les controles qui casseraient un usage detecte. Ne leve pas
     les garde-fous durs.
@@ -102,7 +98,7 @@
 
 .EXAMPLE
     .\Harden-Windows-CIS.ps1 -Verify
-    Score estime du poste ; rien n'est modifie.
+    Etat du poste ; rien n'est modifie.
 
 .EXAMPLE
     .\Harden-Windows-CIS.ps1 -IncludeOptional
@@ -138,7 +134,6 @@ param(
     [switch]$NoSmartCard,       # declare que ce poste n'ouvre PAS de session par carte
     [switch]$StrictNTLM,        # RestrictSendingNTLMTraffic = 2 (refuser) au lieu de 1 (auditer)
     [switch]$StrictNetBIOS,     # EnableNetbios = 0 (partout) au lieu de 2 (reseaux publics)
-    [switch]$ScoreOnly,         # controles qui gagnent du score en degradant la securite reelle
     [switch]$IgnoreGuards,      # applique meme les controles qui casseraient un usage detecte
     [string[]]$SkipFamily = @(),# familles a exclure, ex. -SkipFamily store,winget,sleep
     [string[]]$KeepService = @(),# services a ne jamais desactiver, en plus des garde-fous
@@ -213,6 +208,7 @@ $SmartCardForbiddenIds = @(26225, 26226, 26227, 26228, 26229, 26230, 26269, 2627
 $SmartCardForbiddenValues = @(
     @{ Hive='HKLM'; Path='SYSTEM\CurrentControlSet\Control\Lsa';            Name='RunAsPPL' }
     @{ Hive='HKLM'; Path='SYSTEM\CurrentControlSet\Control\Lsa';            Name='RunAsPPLBoot' }
+    @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\System';      Name='RunAsPPL' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\System';      Name='AllowCustomSSPsAPs' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'; Name='LsaCfgFlags' }
     @{ Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'; Name='EnableVirtualizationBasedSecurity' }
@@ -252,7 +248,7 @@ $NeverTouchServices = @(
 #  (CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0, 482 controles).
 #  Ne pas editer a la main : regenerer les tables et reassembler.
 #
-#  Tier 1 = sur      Tier 2 = -IncludeOptional     Tier 9 = -ScoreOnly
+#  Tier 1 = sur      Tier 2 = -IncludeOptional
 #  Fam    = famille, sert aux garde-fous (fve, laps, service, store, rdp...)
 # =========================================================================
 
@@ -403,7 +399,7 @@ $CisRegistry = @(
     @{ Id=26223; Tier=1; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters'; Name='AllowEncryptionOracle'; Type='DWord'; Data='0'; Title='Ensure ''Encryption Oracle Remediation'' is set to ''Enabled: Force Updated Clients''.' }
     @{ Id=26224; Tier=1; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\CredentialsDelegation'; Name='AllowProtectedCreds'; Type='DWord'; Data='1'; Title='Ensure ''Remote host allows delegation of non- exportable credentials'' is set to ''Enabled''.' }
     @{ Id=26231; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'; Name='DenyDeviceIDs'; Type='DWord'; Data='1'; Title='Ensure ''Prevent installation of devices that match any of these device IDs'' is set to ''Enabled''.'; Note='Active le blocage par identifiant de peripherique.' }
-    @{ Id=26232; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs'; Name='1'; Type='String'; Data='PCI\CC_0C0A'; Title='Ensure ''Prevent installation of devices that match any of these device IDs: Prevent installation of devices that match any of these device IDs'' is set'; Note='Identifiant CIS de la classe Bluetooth. NB : la regle Wazuh 26232 cherche une valeur NOMMEE ''PCI\CC_0C0A'' sous une sous-cle ''1'' -- ce n''est pas la facon dont Windows stocke la liste ; on ecrit la forme correcte pour Windows, le controle peut rester en echec.' }
+    @{ Id=26232; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs'; Name='1'; Type='String'; Data='PCI\CC_0C0A'; Title='Ensure ''Prevent installation of devices that match any of these device IDs: Prevent installation of devices that match any of these device IDs'' is set'; Note='Identifiant CIS des controleurs Thunderbolt. NB : la regle Wazuh 26232 cherche une valeur NOMMEE ''PCI\CC_0C0A'' sous une sous-cle ''1'' -- ce n''est pas la facon dont Windows stocke la liste ; on ecrit la forme correcte pour Windows, le controle peut rester en echec.' }
     @{ Id=26233; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'; Name='DenyDeviceIDsRetroactive'; Type='DWord'; Data='1'; Title='Ensure ''Prevent installation of devices that match any of these device IDs: Also apply to matching devices that are already installed.'' is set to ''Tru'; Note='Applique aussi aux peripheriques deja installes.' }
     @{ Id=26234; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'; Name='DenyDeviceClasses'; Type='DWord'; Data='1'; Title='Ensure ''Prevent installation of devices using drivers that match these device setup classes'' is set to ''Enabled''.'; Note='Active le blocage par classe de peripherique.' }
     @{ Id=26235; Tier=2; Fam='deviceinstall'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceClasses'; Name='1'; Type='String'; Data='{d48179be-ec20-11d1-b6b8-00c04fa372a7}'; Title='Ensure ''Prevent installation of devices using drivers that match these device setup classes: Prevent installation of devices using drivers for these d'; Note='Classe IEEE 1394 / AVC (DMA par FireWire) -- GUID issu de la remediation CIS du YAML.' }
@@ -772,6 +768,154 @@ $CisAudit = @(
     @{ Id=26165; Sub='System Integrity';                 Guid='{0CCE9212-69AE-11D9-BED3-505054503030}'; S=$true;  F=$true  }
 )
 
+# ==================== 0. CORRECTIONS ET APPORTS MICROSOFT ================
+# Les tables ci-dessus sont generees depuis les regles CIS v3.0.0 de Wazuh. Ce
+# bloc, ecrit a la main, les corrige et les complete depuis les sources de
+# Microsoft. tools\check-baselines.ps1 confronte le tout a ces sources.
+#
+# Age des regles : au-dela de MaxBuild, le moteur previent qu'il ne connait pas
+# cette version de Windows.
+$RulesInfo = @{ Date='2027-01-01'; MaxBuild=26300; Baselines='Windows 11 24H2, 25H2, 26H2 v2' }
+
+# -- Corrections, par identifiant. Champs : Path/Name corriges, Tier, Fam, et
+# portee (Min / Max = build, Ed='ent' = Entreprise et Education seulement).
+#   26394-26397 : la regle Wazuh ecrit 'Real-TimeProtection', sans espace. La
+#     valeur se pose et se relit "conforme", mais Defender lit la cle
+#     'Real-Time Protection' : ces quatre protections n'etaient pas imposees.
+#   26452 : la regle ecrit sous la cle GameDVR ; la strategie lit
+#     PassportForWork\Biometrics.
+#   26028, 26178, 26187, 26373-26379 (impairs), 26391 : Windows attend du TEXTE
+#     (REG_SZ) ; la regle Wazuh ne dit pas le type, et un nombre etait ecrit. Type
+#     repris des modeles et referentiels Microsoft, et de la valeur d'origine.
+#   26399, 26404-26410 : strategies sans effet sur les Windows indiques.
+#   26439 : Microsoft la reserve aux editions Entreprise et Education.
+$CisAdjust = @{
+    26394 = @{ Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' }
+    26395 = @{ Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' }
+    26396 = @{ Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' }
+    26397 = @{ Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' }
+    26452 = @{ Path='SOFTWARE\Microsoft\Policies\PassportForWork\Biometrics' }
+    26028 = @{ Type='String' }
+    26178 = @{ Type='String' }
+    26187 = @{ Type='String' }
+    26373 = @{ Type='String' }
+    26375 = @{ Type='String' }
+    26377 = @{ Type='String' }
+    26379 = @{ Type='String' }
+    26391 = @{ Type='String' }
+    26399 = @{ Max=26199 }
+    26404 = @{ Max=26099 }
+    26405 = @{ Max=26099 }
+    26406 = @{ Max=26099 }
+    26407 = @{ Max=26099 }
+    26408 = @{ Max=26099 }
+    26409 = @{ Max=26099 }
+    26410 = @{ Max=21999 }
+    26439 = @{ Ed='ent' }
+    26387 = @{ Fam='msaccount' }
+    26411 = @{ Fam='onedrive' }
+}
+
+# -- TIER 1 = aucun effet a l'usage normal. Ces controles se remarquent (Ctrl+Alt+
+# Suppr a la connexion, decouverte du reseau, widgets...) : ils passent en TIER 2,
+# ainsi que toute la famille BitLocker. L'auto-test de la console verifie qu'aucun
+# controle a effet visible ne reste en TIER 1.
+$CisVisibleIds = @(
+    26022, 26023, 26030, 26031, 26035, 26038, 26041, 26052, 26065, 26066, 26125, 26132, 26133, 26168,
+    26170, 26176, 26192, 26193, 26194, 26195, 26199, 26200, 26203, 26204, 26205, 26206, 26209, 26211,
+    26213, 26220, 26223, 26246, 26251, 26260, 26271, 26273, 26276, 26277, 26279, 26287, 26288, 26297,
+    26298, 26304, 26352, 26357, 26359, 26367, 26381, 26385, 26386, 26387, 26393, 26410, 26411, 26412,
+    26414, 26418, 26421, 26423, 26432, 26433, 26434, 26437, 26444, 26451, 26452, 26459, 26470, 26471,
+    26473, 26477, 26478, 26481
+)
+
+# -- Reglages apportes par Microsoft et absents du CIS v3.0.0. Identifiants
+# propres a cet outil (90001+). Cle, nom et donnee repris des fichiers
+# .PolicyRules du Security Compliance Toolkit ; Src = referentiel d'origine.
+# Src='GPO' : strategie documentee par Microsoft, sans recommandation de sa
+# part -- le choix de l'activer est celui de cet outil, toujours en TIER 2.
+$CisRegistry = @($CisRegistry | ForEach-Object {
+    $adj = $CisAdjust[[int]$_.Id]
+    if ($adj) { foreach ($k in $adj.Keys) { $_[$k] = $adj[$k] } }
+    if ($CisVisibleIds -contains $_.Id -or $_.Fam -eq 'fve') { $_.Tier = 2 }
+    $_
+}) + @(
+    # 26174 : la meme verification, pour les programmes 32 bits (CVE-2013-3900).
+    @{ Id=26174; Tier=1; Fam='base'; Hive='HKLM'; Path='SOFTWARE\WOW6432Node\Microsoft\Cryptography\Wintrust\Config'; Name='EnableCertPaddingCheck'; Type='DWord'; Data='1'; Title='' }
+    @{ Id=90001; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='AuditClientDoesNotSupportEncryption'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Audit client does not support encryption'' is set to ''Enabled''.' }
+    @{ Id=90002; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='AuditClientDoesNotSupportSigning'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Audit client does not support signing'' is set to ''Enabled''.' }
+    @{ Id=90003; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='AuditInsecureGuestLogon'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Audit insecure guest logon'' is set to ''Enabled''.' }
+    @{ Id=90004; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='AuditInsecureGuestLogon'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Audit insecure guest logon'' is set to ''Enabled''.' }
+    @{ Id=90005; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='AuditServerDoesNotSupportEncryption'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Audit server does not support encryption'' is set to ''Enabled''.' }
+    @{ Id=90006; Tier=1; Fam='smb-audit'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='AuditServerDoesNotSupportSigning'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Audit server does not support signing'' is set to ''Enabled''.' }
+    @{ Id=90007; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='EnableAuthRateLimiter'; Type='DWord'; Data='1'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Enable authentication rate limiter'' is set to ''Enabled''.' }
+    @{ Id=90008; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='InvalidAuthenticationDelayTimeInMs'; Type='DWord'; Data='2000'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Set authentication rate limiter delay (milliseconds)'' is set to ''Enabled: 2000''.' }
+    @{ Id=90009; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\Bowser'; Name='EnableMailslots'; Type='DWord'; Data='0'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Enable remote mailslots'' is set to ''Disabled''.' }
+    @{ Id=90010; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\NetworkProvider'; Name='EnableMailslots'; Type='DWord'; Data='0'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Enable remote mailslots'' is set to ''Disabled''.' }
+    @{ Id=90011; Tier=2; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='MinSmb2Dialect'; Type='DWord'; Data='768'; Accept='768|770|785'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Mandate the minimum version of SMB'' is set to ''Enabled: SMB 3.0.0'' or higher.' }
+    @{ Id=90012; Tier=2; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='MinSmb2Dialect'; Type='DWord'; Data='768'; Accept='768|770|785'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Mandate the minimum version of SMB'' is set to ''Enabled: SMB 3.0.0'' or higher.' }
+    @{ Id=90013; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanServer'; Name='MaxSmb2Dialect'; Type='DWord'; Data='785'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Server: Mandate the maximum version of SMB'' is set to ''Enabled: SMB 3.1.1''.' }
+    @{ Id=90014; Tier=1; Fam='smb'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='MaxSmb2Dialect'; Type='DWord'; Data='785'; Min=26100; Src='24H2'; Title='Ensure ''Lanman Workstation: Mandate the maximum version of SMB'' is set to ''Enabled: SMB 3.1.1''.' }
+    @{ Id=90015; Tier=2; Fam='sudo'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\Sudo'; Name='Enabled'; Type='DWord'; Data='0'; Min=26100; Src='24H2'; Title='Ensure ''Configure the behavior of the sudo command'' is set to ''Enabled: Disabled''.' }
+    @{ Id=90016; Tier=1; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\Explorer'; Name='DisableMotWOnInsecurePathCopy'; Type='DWord'; Data='0'; AbsentOk=$true; Src='24H2'; Title='Ensure ''Do not apply the Mark of the Web tag to files copied from insecure sources'' is set to ''Disabled''.' }
+
+    @{ Id=90020; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender'; Name='HideExclusionsFromLocalAdmins'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Control whether or not exclusions are visible to Local Admins'' is set to ''Enabled''.' }
+    @{ Id=90021; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender'; Name='DisableLocalAdminMerge'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Configure local administrator merge behavior for lists'' is set to ''Disabled''.' }
+    @{ Id=90022; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender'; Name='DisableRoutinelyTakingAction'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Turn off routine remediation'' is set to ''Disabled''.' }
+    @{ Id=90023; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Features'; Name='PassiveRemediation'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Enable EDR in block mode'' is set to ''Enabled''.' }
+    @{ Id=90024; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'; Name='DisableOnAccessProtection'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Monitor file and program activity on your computer'' is set to ''Enabled''.' }
+    @{ Id=90025; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'; Name='DisableScanOnRealtimeEnable'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Turn on process scanning whenever real-time protection is enabled'' is set to ''Enabled''.' }
+    @{ Id=90026; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'; Name='RealtimeScanDirection'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Configure monitoring for incoming and outgoing file and program activity'' is set to ''Enabled: bi-directional''.' }
+    @{ Id=90027; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'; Name='OobeEnableRtpAndSigUpdate'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Configure real-time protection and Security Intelligence Updates during OOBE'' is set to ''Enabled''.' }
+    @{ Id=90028; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Reporting'; Name='EnableDynamicSignatureDroppedEventReporting'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Configure whether to report Dynamic Signature dropped events'' is set to ''Enabled''.' }
+    @{ Id=90029; Tier=1; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Scan'; Name='QuickScanIncludeExclusions'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Scan excluded files and directories during quick scans'' is set to ''Enabled: 1''.' }
+    @{ Id=90030; Tier=2; Fam='defender'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\NIS'; Name='EnableConvertWarnToBlock'; Type='DWord'; Data='1'; Src='24H2'; Title='Ensure ''Convert warn verdict to block'' is set to ''Enabled''.' }
+    @{ Id=90031; Tier=2; Fam='defender-cloud'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'; Name='SpynetReporting'; Type='DWord'; Data='2'; Src='24H2'; Title='Ensure ''Join Microsoft MAPS'' is set to ''Enabled: Advanced MAPS''.' }
+    @{ Id=90032; Tier=2; Fam='defender-cloud'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'; Name='SubmitSamplesConsent'; Type='DWord'; Data='1'; Accept='1|3'; Src='24H2'; Title='Ensure ''Send file samples when further analysis is required'' is set to ''Enabled: Send safe samples'' or higher.' }
+    @{ Id=90033; Tier=2; Fam='defender-cloud'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'; Name='DisableBlockAtFirstSeen'; Type='DWord'; Data='0'; Src='24H2'; Title='Ensure ''Configure the Block at First Sight feature'' is set to ''Enabled''.' }
+    @{ Id=90034; Tier=2; Fam='defender-cloud'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine'; Name='MpCloudBlockLevel'; Type='DWord'; Data='2'; Src='24H2'; Title='Ensure ''Select cloud protection level'' is set to ''Enabled: High blocking level''.' }
+    @{ Id=90035; Tier=2; Fam='defender-cloud'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine'; Name='MpBafsExtendedTimeout'; Type='DWord'; Data='50'; Src='24H2'; Title='Ensure ''Configure extended cloud check'' is set to ''Enabled: 50''.' }
+
+    @{ Id=90040; Tier=2; Fam='asr'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'; Name='56a863a9-875e-4185-98a7-b882c64b5ce5'; Type='String'; Data='1'; Src='24H2'; Title='Ensure ''ASR rule: Block abuse of exploited vulnerable signed drivers'' is set to ''Block''.' }
+    @{ Id=90041; Tier=2; Fam='asr'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'; Name='c1db55ab-c21a-4637-bb3f-a12568109d35'; Type='String'; Data='1'; Src='24H2'; Title='Ensure ''ASR rule: Use advanced protection against ransomware'' is set to ''Block''.' }
+    @{ Id=90042; Tier=2; Fam='asr'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'; Name='e6db77e5-3df2-4cf1-b95a-636979351e5b'; Type='String'; Data='1'; Src='24H2'; Title='Ensure ''ASR rule: Block persistence through WMI event subscription'' is set to ''Block''.' }
+    @{ Id=90043; Tier=2; Fam='asr'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'; Name='d1e49aac-8f56-4280-b9ba-993a6d77406c'; Type='String'; Data='2'; Accept='1|2'; Src='25H2'; Title='Ensure ''ASR rule: Block process creations originating from PSExec and WMI commands'' is set to ''Audit'' or higher.' }
+
+    @{ Id=90050; Tier=2; Fam='print-driver'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows NT\Printers\DriverRanking'; Name='UseWindowsReadyPrintDriverRankingGroupPolicy'; Type='DWord'; Data='1'; Min=26100; Src='26H2'; Title='Ensure ''Configure Windows Ready Print driver ranking'' is set to ''Enabled''.' }
+    @{ Id=90051; Tier=2; Fam='tls'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings'; Name='SecureProtocols'; Type='DWord'; Data='10240'; Src='26H2'; Title='Ensure ''Turn off encryption support'' is set to ''Enabled: Use TLS 1.2 and TLS 1.3''.' }
+    @{ Id=90052; Tier=2; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Internet Explorer\Main'; Name='DisableInternetExplorerLaunchViaCOM'; Type='DWord'; Data='1'; Min=26200; Src='25H2'; Title='Ensure ''Disable Internet Explorer 11 Launch Via COM Automation'' is set to ''Enabled''.' }
+    @{ Id=90053; Tier=2; Fam='pkinit'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'; Name='PKInitHashAlgorithmConfigurationEnabled'; Type='DWord'; Data='1'; Min=26100; Dom=$true; Src='24H2'; Title='Ensure ''Kerberos: Configure hash algorithms for certificate logon'' is set to ''Enabled: SHA-1 not supported, SHA-256, SHA-384 and SHA-512 supported''.' }
+    @{ Id=90053; Tier=2; Fam='pkinit'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'; Name='PKInitSHA1'; Type='DWord'; Data='0'; Min=26100; Dom=$true; Src='24H2'; Title='' }
+    @{ Id=90053; Tier=2; Fam='pkinit'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'; Name='PKInitSHA256'; Type='DWord'; Data='3'; Min=26100; Dom=$true; Src='24H2'; Title='' }
+    @{ Id=90053; Tier=2; Fam='pkinit'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'; Name='PKInitSHA384'; Type='DWord'; Data='3'; Min=26100; Dom=$true; Src='24H2'; Title='' }
+    @{ Id=90053; Tier=2; Fam='pkinit'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'; Name='PKInitSHA512'; Type='DWord'; Data='3'; Min=26100; Dom=$true; Src='24H2'; Title='' }
+
+    @{ Id=90060; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\WindowsAI'; Name='AllowRecallEnablement'; Type='DWord'; Data='0'; Min=26100; Src='GPO'; Title='Ensure ''Allow Recall to be enabled'' is set to ''Disabled''.' }
+    @{ Id=90061; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\WindowsAI'; Name='DisableAIDataAnalysis'; Type='DWord'; Data='1'; Min=26100; Src='GPO'; Title='Ensure ''Turn off saving snapshots for use with Recall'' is set to ''Enabled''.' }
+    @{ Id=90062; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\WindowsAI'; Name='DisableClickToDo'; Type='DWord'; Data='1'; Min=26100; Src='GPO'; Title='Ensure ''Disable Click to Do'' is set to ''Enabled''.' }
+    @{ Id=90063; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\WindowsAI'; Name='RemoveMicrosoftCopilotApp'; Type='DWord'; Data='1'; Min=26100; Ed='ent'; Src='GPO'; Title='Ensure ''Remove Microsoft Copilot App'' is set to ''Enabled''.' }
+    @{ Id=90064; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'; Name='DisableImageCreator'; Type='DWord'; Data='1'; Min=22621; Src='GPO'; Title='Ensure ''Paint: Disable Image Creator'' is set to ''Enabled''.' }
+    @{ Id=90065; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'; Name='DisableCocreator'; Type='DWord'; Data='1'; Min=22621; Src='GPO'; Title='Ensure ''Paint: Disable Cocreator'' is set to ''Enabled''.' }
+    @{ Id=90066; Tier=2; Fam='ia'; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'; Name='DisableGenerativeFill'; Type='DWord'; Data='1'; Min=22621; Src='GPO'; Title='Ensure ''Paint: Disable generative fill'' is set to ''Enabled''.' }
+    @{ Id=90067; Tier=2; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\Themes'; Name='EnableThemeFileRemoteResource'; Type='DWord'; Data='0'; AbsentOk=$true; Min=22621; Src='GPO'; Title='Ensure ''Allow theme files from network locations'' is set to ''Disabled''.' }
+    @{ Id=90068; Tier=2; Fam='base'; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\System'; Name='AllowNonStandardUserProfilePaths'; Type='DWord'; Data='0'; AbsentOk=$true; Src='GPO'; Title='Ensure ''Allow user profile registry hives and AppData from non-standard paths'' is set to ''Disabled''.' }
+)
+
+# 26389 (couper Microsoft MAPS) faisait gagner du score CIS en affaiblissant
+# Defender, et Microsoft recommande l'inverse (90031) : il n'est plus propose.
+$CisDelete = @($CisDelete | Where-Object { $_.Id -ne 26389 })
+
+# -- Apports Microsoft a decider a la main (TIER 3) : chacun peut faire perdre
+# un usage entier, ou l'acces au poste. Path/Name : pour l'affichage seulement.
+$CisManual = @($CisManual) + @(
+    @{ Id=90101; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Name='TypeOfAdminApprovalMode'; Data='2'; Title='Ensure ''UAC: Configure type of Admin Approval Mode'' is set to ''Admin Approval Mode with Administrator protection''.'; Why='Administrator protection : change toute l''elevation administrateur. Microsoft la deconseille avec LAPS et Hyper-V, et ne dit rien des cartes a puce ni des connexions tierces. A eprouver sur une machine virtuelle, avec un second compte administrateur.' }
+    @{ Id=90102; Hive='HKLM'; Path='SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; Name='ConsentPromptBehaviorEnhancedAdmin'; Data='1'; Title='Ensure ''UAC: Behavior of the elevation prompt for administrators running with Administrator protection'' is set to ''Prompt for credentials on the secure desktop''.'; Why='Va avec 90101 : sans effet seul.' }
+    @{ Id=90103; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows NT\Printers\WPP'; Name='WindowsProtectedPrintGroupPolicyState'; Data='1'; Title='Ensure ''Configure Windows protected print'' is set to ''Enabled''.'; Why='Impression protegee : refuse tous les pilotes des fabricants. Une imprimante sans IPP ne fonctionne plus.' }
+    @{ Id=90104; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'; Name='BlockNTLM'; Data='1'; Title='Ensure ''Lanman Workstation: Block NTLM (LM, NTLM, NTLMv2)'' is set to ''Enabled''.'; Why='Hors domaine, coupe l''acces a tous les partages SMB et aux NAS.' }
+    @{ Id=90105; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\FVE'; Name='DisableWinRETrust'; Data='1'; Title='Ensure ''Disable BitLocker trust of Windows Recovery Environment (WinRE)'' is set to ''Enabled''.'; Why='BitLocker : toute reparation de Windows exigera la cle de recuperation. Verifier AVANT qu''elle est sauvegardee hors du poste.' }
+    @{ Id=90106; Hive='HKLM'; Path='SOFTWARE\Policies\Microsoft\Windows\DeviceGuard'; Name='ConfigureSystemGuardLaunch'; Data='1'; Title='Ensure ''Turn On Virtualization Based Security: Secure Launch Configuration'' is set to ''Enabled''.'; Why='Demarrage securise par le materiel : depend du processeur et du micrologiciel, et va avec le bloc VBS.' }
+)
+
 # Politique de comptes (net accounts) -- les commutateurs sont en anglais quelle
 # que soit la langue de Windows, contrairement aux noms de sous-categories.
 $CisAccountPolicy = [ordered]@{
@@ -793,6 +937,9 @@ function Get-MachineProfile {
     $p.Host    = $env:COMPUTERNAME
     $p.OS      = if ($os) { $os.Caption } else { 'inconnu' }
     $p.Build   = if ($os) { $os.BuildNumber } else { '?' }
+    # Edition : plusieurs strategies n'agissent que sur Entreprise et Education.
+    $p.Edition = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).EditionID)"
+    $p.Enterprise = $p.Edition -match 'Enterprise|Education|Server'
     $p.Culture = (Get-Culture).Name
     $p.English = (Get-Culture).TwoLetterISOLanguageName -eq 'en'
     $p.Laptop  = [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
@@ -814,24 +961,29 @@ function Get-MachineProfile {
     # reste ferme et la simulation ne promet rien qu'elle ne tiendrait pas.
     # Constate le 2026-08-04 : le meme poste affichait 'BitLocker ACTIF' en
     # session elevee et rien du tout en session ordinaire.
-    $p.BitLocker      = $false
-    $p.BitLockerKnown = $true
-    try {
-        $bde = Get-BitLockerVolume -ErrorAction Stop
-        $p.BitLocker = [bool]($bde | Where-Object { $_.ProtectionStatus -eq 'On' })
-    } catch {
-        try { $p.BitLocker = [bool]((& manage-bde.exe -status 2>$null) -match 'Protection\s+On') } catch { }
-        if (-not $isAdmin) { $p.BitLocker = $true; $p.BitLockerKnown = $false }
+    # Sans elevation, la reponse est connue d'avance : on ne lance pas deux
+    # commandes qui echoueraient apres une dizaine de secondes.
+    $p.BitLocker      = -not $isAdmin
+    $p.BitLockerKnown = [bool]$isAdmin
+    if ($isAdmin) {
+        try {
+            $bde = Get-BitLockerVolume -ErrorAction Stop
+            $p.BitLocker = [bool]($bde | Where-Object { $_.ProtectionStatus -eq 'On' })
+        } catch {
+            # Illisible meme eleve : ne pas conclure "pas de BitLocker".
+            $p.BitLocker = $true; $p.BitLockerKnown = $false
+        }
     }
+
+    # Une seule enumeration des peripheriques, partagee par les trois lectures.
+    $pnp = @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'OK' })
 
     # Carte a puce : lecteur present ou service demarre
     $p.SmartCardReader = $false
     $p.ReaderNames     = @()
-    try {
-        $rd = @(Get-PnpDevice -Class SmartCardReader -ErrorAction Stop | Where-Object { $_.Status -eq 'OK' })
-        $p.SmartCardReader = [bool]$rd.Count
-        $p.ReaderNames     = @($rd | ForEach-Object { $_.FriendlyName })
-    } catch { }
+    $readers = @($pnp | Where-Object { $_.Class -eq 'SmartCardReader' })
+    $p.SmartCardReader = [bool]$readers.Count
+    $p.ReaderNames     = @($readers | ForEach-Object { $_.FriendlyName })
     $p.SmartCardSvc = (Get-Service SCardSvr -ErrorAction SilentlyContinue).Status -eq 'Running'
     $p.SmartCard    = $p.SmartCardReader -or $p.SmartCardSvc
 
@@ -884,8 +1036,7 @@ function Get-MachineProfile {
     # 'Unknown'/'Error' des que bthserv est deja desactive -- ne pas s'y fier
     # seul. On considere le Bluetooth "en usage" si un peripherique repond OK
     # OU si le service de prise en charge est encore en demarrage automatique.
-    $p.Bluetooth = $false
-    try { $p.Bluetooth = [bool](Get-PnpDevice -Class Bluetooth -ErrorAction Stop | Where-Object { $_.Status -eq 'OK' }) } catch { }
+    $p.Bluetooth = [bool]@($pnp | Where-Object { $_.Class -eq 'Bluetooth' }).Count
     if (-not $p.Bluetooth) {
         $bt = Get-Service bthserv -ErrorAction SilentlyContinue
         if ($bt -and $bt.StartType -eq 'Automatic') { $p.Bluetooth = $true }
@@ -896,17 +1047,9 @@ function Get-MachineProfile {
     # qu'aucune camera n'est disponible alors que le peripherique est en etat
     # OK et que la confidentialite est sur "Autoriser". Un poste qui a une
     # webcam reconnue a, par defaut, l'usage de sa webcam.
-    # On enumere tout puis on filtre : -Class Camera,Image sous -ErrorAction
-    # Stop leve des qu'une des classes est vide, et on conclurait "pas de
-    # webcam" sur un poste qui en a une.
-    $p.Camera      = $false
-    $p.CameraNames = @()
-    try {
-        $cam = @(Get-PnpDevice -ErrorAction Stop | Where-Object {
-            ($_.Class -eq 'Camera' -or $_.Service -eq 'usbvideo') -and $_.Status -eq 'OK' })
-        $p.Camera      = [bool]$cam.Count
-        $p.CameraNames = @($cam | ForEach-Object { $_.FriendlyName })
-    } catch { }
+    $cam = @($pnp | Where-Object { $_.Class -eq 'Camera' -or $_.Service -eq 'usbvideo' })
+    $p.Camera      = [bool]$cam.Count
+    $p.CameraNames = @($cam | ForEach-Object { $_.FriendlyName })
 
     # Etats de veille. Les controles 26281-26284 (famille 'sleep') supposent
     # une machine a Modern Standby (S0), ou S1-S3 sont un chemin de repli mal
@@ -945,9 +1088,14 @@ function Get-MachineProfile {
 
     $p.Xbox = [bool](Get-Service XblGameSave, XboxNetApiSvc -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })
 
-    $p.Wazuh        = [bool](Get-Service WazuhSvc -ErrorAction SilentlyContinue)
-    $p.ScaPolicy    = 'C:\Program Files (x86)\ossec-agent\ruleset\sca\cis_win11_enterprise.yml'
-    $p.HasScaPolicy = Test-Path $p.ScaPolicy
+    # OneDrive relie a un compte : 26411 couperait l'acces a ses fichiers.
+    $p.OneDrive = [bool](Get-Process OneDrive -ErrorAction SilentlyContinue)
+    if (-not $p.OneDrive) {
+        $p.OneDrive = [bool]@(Get-ChildItem 'HKCU:\Software\Microsoft\OneDrive\Accounts' -ErrorAction SilentlyContinue |
+            Where-Object { $_.GetValue('UserEmail') }).Count
+    }
+
+    $p.Wazuh = [bool](Get-Service WazuhSvc -ErrorAction SilentlyContinue)
 
     return $p
 }
@@ -955,6 +1103,10 @@ function Get-MachineProfile {
 function Show-MachineProfile($m) {
     Write-Host "`n-- Profil de la machine ------------------------------------" -ForegroundColor Cyan
     Write-Host ("  {0} -- {1} (build {2}), langue {3}" -f $m.Host, $m.OS, $m.Build, $m.Culture)
+    if ([int]$m.Build -gt $RulesInfo.MaxBuild) {
+        Write-Host "  Windows plus recent que les regles (arretees au $($RulesInfo.Date), build $($RulesInfo.MaxBuild)) :" -ForegroundColor Yellow
+        Write-Host "  chercher une version plus recente de l'outil avant d'appliquer." -ForegroundColor Yellow
+    }
     $flags = @()
     if ($m.Laptop)           { $flags += 'portable' }
     if ($m.Domain)           { $flags += 'domaine AD' }
@@ -975,9 +1127,10 @@ function Show-MachineProfile($m) {
     if ($m.RDP)              { $flags += 'RDP actif' }
     if ($m.Shares)           { $flags += 'partages SMB' }
     if ($m.Xbox)             { $flags += 'services Xbox' }
+    if ($m.OneDrive)         { $flags += 'OneDrive' }
     if ($m.Wazuh)            { $flags += 'agent Wazuh' }
     Write-Host ("  Detecte : " + ($flags -join ' | ')) -ForegroundColor White
-    if (-not $m.English) {
+    if ($m.Wazuh -and -not $m.English) {
         Write-Host "  Windows non anglais : les 27 controles d'audit (26139-26165) seront" -ForegroundColor Yellow
         Write-Host "  APPLIQUES mais resteront en echec cote Wazuh -- la regle SCA compare la" -ForegroundColor Yellow
         Write-Host "  sortie d'auditpol a la chaine anglaise 'Success and Failure'. Plafond de" -ForegroundColor Yellow
@@ -1057,7 +1210,21 @@ function Show-SmartCardStack($m) {
 }
 
 # ==================== 2. GARDE-FOUS ======================================
-$script:Skipped = @()
+$script:Skipped    = @()
+$script:OutOfScope = @()
+
+# Portee d'un reglage : version et edition de Windows, appartenance a un
+# domaine. Rend la raison si le reglage est SANS OBJET sur ce poste, sinon
+# $null. -IgnoreGuards n'y change rien : il n'aurait aucun effet.
+function Test-ScopeBlocks($row, $m) {
+    $build = 0
+    if (-not [int]::TryParse("$($m.Build)", [ref]$build)) { return $null }
+    if ($row.Min -and $build -lt $row.Min) { return "apparu avec le build $($row.Min) de Windows" }
+    if ($row.Max -and $build -gt $row.Max) { return "abandonne par Windows apres le build $($row.Max)" }
+    if ($row.Ed -eq 'ent' -and -not $m.Enterprise) { return "reserve aux editions Entreprise et Education" }
+    if ($row.Dom -and -not ($m.Domain -or $m.AzureAD)) { return "ne concerne qu'un poste membre d'un domaine" }
+    return $null
+}
 
 function Test-GuardBlocks($guard, $fam, $m) {
     # Le garde-fou carte a puce passe AVANT -IgnoreGuards : -IgnoreGuards
@@ -1092,9 +1259,10 @@ function Test-GuardBlocks($guard, $fam, $m) {
         'xbox'          { if ($m.Xbox)      { return "les services Xbox tournent (jeux)" } }
     }
     switch ($fam) {
-        'fve'       { if ($m.BitLocker)        { return $(if ($m.BitLockerKnown) { "BitLocker est ACTIF : changer la politique FVE se decide a la main" } else { "etat BitLocker indeterminable sans elevation : suppose actif, politique FVE non touchee" }) } }
-        'lockout'   { if ($m.BitLocker)        { return $(if ($m.BitLockerKnown) { "BitLocker actif : un verrouillage d'appareil exigerait la cle de recuperation" } else { "etat BitLocker indeterminable sans elevation : suppose actif" }) } }
+        'fve'       { if ($m.BitLocker)        { return $(if ($m.BitLockerKnown) { "BitLocker est ACTIF : changer la politique FVE se decide a la main" } else { "etat BitLocker illisible : suppose actif, politique FVE non touchee" }) } }
+        'lockout'   { if ($m.BitLocker)        { return $(if ($m.BitLockerKnown) { "BitLocker actif : un verrouillage d'appareil exigerait la cle de recuperation" } else { "etat BitLocker illisible : suppose actif" }) } }
         'laps'      { if (-not ($m.Domain -or $m.AzureAD)) { return "LAPS sans objet : machine ni AD ni Entra ID" } }
+        'onedrive'  { if ($m.OneDrive)         { return "OneDrive est utilise : 26411 couperait l'acces a ses fichiers" } }
         'camera'    { if ($m.Camera)           { return "une webcam est presente ($($m.CameraNames -join ', ')) : 26352 la couperait pour toutes les applications" } }
         'msaccount' { if ($m.MicrosoftAccount) { return "un compte Microsoft ouvre une session sur ce poste" } }
         'pin'       { if ($m.HelloPin)         { return "un code PIN Windows Hello est configure" } }
@@ -1208,7 +1376,8 @@ function Select-Applicable($m) {
             continue
         }
         if ($r.Tier -eq 2 -and -not $IncludeOptional) { continue }
-        if ($r.Tier -eq 9 -and -not $ScoreOnly)       { continue }
+        $why = Test-ScopeBlocks $r $m
+        if ($why) { $script:OutOfScope += @{ Id=$r.Id; What=$r.Name; Why=$why }; continue }
         $why = Test-GuardBlocks '' $r.Fam $m
         if ($why) { $script:Skipped += @{ Id=$r.Id; What=$r.Name; Why=$why }; continue }
         $row = $r.Clone()
@@ -1269,23 +1438,16 @@ function Backup-BeforeChanges($rows, $services) {
     }
     Write-Log "  $ok cle(s) exportee(s), $absent absente(s) (normal : jamais configuree sur ce poste)" "Green"
 
-    # Retour arriere REEL : reg import ne restaure que les valeurs qui
-    # existaient deja. Les valeurs CREEES par ce script ne seraient pas
-    # retirees -- on genere donc une ligne 'reg delete' pour chacune d'elles,
-    # et on remet chaque service a son type de demarrage d'origine.
+    # Retour arriere : valeurs-avant.reg remet chaque valeur touchee dans son
+    # etat d'origine, ou la supprime si elle n'existait pas. Les exports de cles
+    # entieres ne servent que d'archive.
     $rb = @('@echo off',
             "REM Retour arriere du durcissement CIS du $ts",
             'REM A lancer dans une invite de commandes EN ADMINISTRATEUR.',
-            'echo Restauration des cles de registre exportees...',
-            'for %%f in ("%~dp0registry\*.reg") do reg import "%%f" >nul 2>&1',
-            'echo Suppression des valeurs creees par le durcissement...')
-    foreach ($r in $rows) {
-        $existed = $false
-        try { $existed = $null -ne (Get-ItemProperty -Path "$($r.Hive):\$($r.Path)" -Name $r.Name -ErrorAction Stop) } catch { }
-        if (-not $existed) {
-            $rb += ('reg delete "{0}\{1}" /v "{2}" /f >nul 2>&1' -f $r.Hive, $r.Path, $r.Name)
-        }
-    }
+            'echo Restauration des valeurs de registre...',
+            'reg import "%~dp0valeurs-avant.reg"')
+    $restore = New-RestoreReg (@($rows) + @($CisDelete))
+    [IO.File]::WriteAllText((Join-Path $backupDir 'valeurs-avant.reg'), $restore, [Text.Encoding]::Unicode)
     if ($services) {
         $rb += 'echo Restauration du type de demarrage des services...'
         foreach ($s in $services) {
@@ -1308,6 +1470,45 @@ function Backup-BeforeChanges($rows, $services) {
     & net.exe accounts             > (Join-Path $backupDir "net-accounts-avant.txt") 2>&1
     & auditpol.exe /get /category:* > (Join-Path $backupDir "auditpol-avant.txt") 2>&1
     Write-Log "  Retour arriere pret : $backupDir\Rollback.cmd" "Green"
+}
+
+# Fichier .reg de retour arriere : uniquement les valeurs que l'on va toucher,
+# avec leur donnee et leur type d'origine ; une valeur absente est marquee a
+# supprimer. Reimporter des cles entieres ecraserait aussi ce que Windows y a
+# change entre-temps.
+function New-RestoreReg($rows) {
+    $names = @{ HKLM='HKEY_LOCAL_MACHINE'; HKCU='HKEY_CURRENT_USER' }
+    $hex   = { param($bytes) (@($bytes | ForEach-Object { '{0:x2}' -f $_ }) -join ',') }
+    $esc   = { param($t) "$t".Replace('\', '\\').Replace('"', '\"') }
+    $out   = @('Windows Registry Editor Version 5.00', '')
+    $seen  = @{}
+    foreach ($g in ($rows | Group-Object { "$($_.Hive)\$($_.Path)".ToLowerInvariant() })) {
+        $first = $g.Group[0]
+        $root  = if ($first.Hive -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+        $key   = $root.OpenSubKey($first.Path, $false)
+        $lines = @()
+        foreach ($r in $g.Group) {
+            $id = "$($g.Name)\$($r.Name)".ToLowerInvariant()
+            if ($seen[$id]) { continue }
+            $seen[$id] = $true
+            $left = '"' + (& $esc $r.Name) + '"='
+            if (-not $key -or @($key.GetValueNames()) -notcontains $r.Name) { $lines += "$left-"; continue }
+            $v = $key.GetValue($r.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $lines += $left + $(switch ("$($key.GetValueKind($r.Name))") {
+                'DWord'        { 'dword:{0:x8}' -f $v }
+                'QWord'        { 'hex(b):' + (& $hex ([BitConverter]::GetBytes([int64]$v))) }
+                'String'       { '"' + (& $esc $v) + '"' }
+                'ExpandString' { 'hex(2):' + (& $hex ([Text.Encoding]::Unicode.GetBytes("$v`0"))) }
+                'MultiString'  { 'hex(7):' + (& $hex ([Text.Encoding]::Unicode.GetBytes(((@($v) | ForEach-Object { "$_`0" }) -join '') + "`0"))) }
+                default        { 'hex:' + (& $hex ([byte[]]$v)) }
+            })
+        }
+        if ($key) { $key.Close() }
+        $out += "[$($names[$first.Hive])\$($first.Path)]"
+        $out += $lines
+        $out += ''
+    }
+    return ($out -join "`r`n")
 }
 
 # ==================== 5. APPLICATION =====================================
@@ -1350,7 +1551,6 @@ function Set-RegistryTable($table, $label) {
 function Remove-RegistryValues {
     $ok = 0; $fail = 0
     foreach ($d in $CisDelete) {
-        if ($d.Tier -eq 9 -and -not $ScoreOnly) { continue }
         try {
             if ($null -ne (Get-RegValue $d.Hive $d.Path $d.Name)) {
                 Remove-ItemProperty -Path "$($d.Hive):\$($d.Path)" -Name $d.Name -Force -ErrorAction Stop
@@ -1437,7 +1637,7 @@ function Set-LogonBanner {
 }
 
 # ==================== 6. VERIFICATION / SCORE ============================
-# Conformite au sens de la REGLE WAZUH, pas au sens de "la valeur que ce script
+# Conformite au sens de la REGLE, pas au sens de "la valeur que ce script
 # ecrirait". Deux tolerances sont necessaires pour ne pas signaler a tort :
 #   AbsentOk : la regle est en 'condition: any' avec une alternative negative,
 #              donc l'ABSENCE de la valeur suffit deja a la faire passer ;
@@ -1447,6 +1647,9 @@ function Set-LogonBanner {
 function Test-RowCompliant($row) {
     $cur = Get-RegValue $row.Hive $row.Path $row.Name
     if ($null -eq $cur) { return [bool]$row.AbsentOk }
+    # Bonne donnee, mauvais type : Windows peut l'ignorer. Ce n'est pas conforme.
+    if ($row.Type -eq 'String' -and $cur -isnot [string]) { return $false }
+    if ($row.Type -eq 'DWord'  -and $cur -is    [string]) { return $false }
     if ($row.Accept) {
         if ($row.Accept -like 'range:*') {
             $b = ($row.Accept -replace '^range:', '') -split '-'
@@ -1473,7 +1676,8 @@ function Invoke-VerifyPass {
     Write-Host "  VERIFICATION -- lecture du poste, aucune modification" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
 
-    $applicable = @($CisRegistry | Where-Object { $ForbiddenIds -notcontains $_.Id -and $_.Tier -ne 9 })
+    $applicable = @($CisRegistry | Where-Object { $ForbiddenIds -notcontains $_.Id -and -not (Test-ScopeBlocks $_ $machine) })
+    $outCount   = @($CisRegistry | Where-Object { Test-ScopeBlocks $_ $machine }).Count
     $failRows   = @($applicable  | Where-Object { -not (Test-RowCompliant $_) })
     $passCount  = $applicable.Count - $failRows.Count
 
@@ -1488,7 +1692,13 @@ function Invoke-VerifyPass {
     $pct   = [math]::Round(100 * $good / [math]::Max($total, 1))
     Write-Host ("`n  Registre   : {0} conformes / {1}" -f $passCount, $applicable.Count)
     Write-Host ("  Services   : {0} conformes / {1}" -f $svcPass, $CisServices.Count)
-    Write-Host ("  Estimation : {0} % ({1}/{2}) sur les controles couverts par ce script" -f $pct, $good, $total) -ForegroundColor White
+    foreach ($src in 'CIS', 'Microsoft') {
+        $of = @($applicable | Where-Object { [bool]$_.Src -eq ($src -eq 'Microsoft') })
+        $ko = @($failRows   | Where-Object { [bool]$_.Src -eq ($src -eq 'Microsoft') })
+        Write-Host ("    dont {0,-9} : {1} conformes / {2}" -f $src, ($of.Count - $ko.Count), $of.Count) -ForegroundColor DarkGray
+    }
+    Write-Host ("  Sans objet : {0} reglages (version, edition ou domaine)" -f $outCount)
+    Write-Host ("  Ensemble   : {0} % ({1}/{2}) des reglages applicables sont en place" -f $pct, $good, $total) -ForegroundColor White
     Write-Host "  (les 27 controles d'audit et le TIER 3 ne sont pas comptes ici)" -ForegroundColor DarkGray
 
     $byFam = $failRows | Group-Object { $_.Fam } | Sort-Object Count -Descending
@@ -1501,6 +1711,12 @@ function Invoke-VerifyPass {
 
 # ==================== 7. RAPPORTS ========================================
 function Show-Skipped {
+    if ($script:OutOfScope.Count) {
+        Write-Host "`n-- Sans objet sur ce poste (version, edition, domaine) -----" -ForegroundColor DarkGray
+        foreach ($g in ($script:OutOfScope | Group-Object { $_.Why })) {
+            Write-Host ("  {0} : {1}" -f $g.Name, ((@($g.Group | ForEach-Object { $_.Id }) | Select-Object -Unique) -join ', ')) -ForegroundColor DarkGray
+        }
+    }
     if (-not $script:Skipped.Count) { return }
     Write-Host "`n-- Controles ignores sur ce poste (usage detecte) ----------" -ForegroundColor Yellow
     foreach ($s in ($script:Skipped | Sort-Object { $_.Id })) {
@@ -1550,16 +1766,12 @@ function Show-Manual {
 Assert-NoForbiddenWrite
 
 Write-Host "============================================================" -ForegroundColor White
-Write-Host "  DURCISSEMENT CIS WINDOWS 11 -- version generalisee" -ForegroundColor White
-Write-Host "  Tables extraites de cis_win11_enterprise.yml (CIS v3.0.0)" -ForegroundColor White
+Write-Host "  DURCISSEMENT WINDOWS 11 -- CIS et recommandations Microsoft" -ForegroundColor White
+Write-Host "  CIS v3.0.0 + $($RulesInfo.Baselines), au $($RulesInfo.Date)" -ForegroundColor White
 Write-Host "============================================================" -ForegroundColor White
 
 $machine = Get-MachineProfile
 Show-MachineProfile $machine
-if (-not $machine.HasScaPolicy) {
-    Write-Host "  (agent Wazuh absent : les tables embarquees font foi ; utiliser -Verify" -ForegroundColor DarkGray
-    Write-Host "   pour estimer le score sans passer par le dashboard)" -ForegroundColor DarkGray
-}
 
 # Profil carte a puce : etend la liste noire AVANT toute selection, puis on
 # repasse l'assertion avec la liste etendue.
@@ -1649,12 +1861,8 @@ if ($script:CardMode) {
     Write-Host "     Controle complementaire : certutil -scinfo" -ForegroundColor Yellow
     Write-Host "  3. REDEMARRER -- LSA, Winlogon, services et audit ne sont pleinement" -ForegroundColor Yellow
     Write-Host "     effectifs qu'apres redemarrage. Puis ouvrir une session PAR CARTE." -ForegroundColor Yellow
-    Write-Host "  4. Le score du dashboard ne bougera qu'au prochain scan SCA de Wazuh" -ForegroundColor Yellow
-    Write-Host "     (environ toutes les heures apres le redemarrage)." -ForegroundColor Yellow
 } else {
     Write-Host "  1. REDEMARRER le poste -- LSA, Winlogon, services et audit ne sont" -ForegroundColor Yellow
     Write-Host "     pleinement effectifs qu'apres redemarrage." -ForegroundColor Yellow
-    Write-Host "  2. Le score du dashboard ne bougera qu'au prochain scan SCA de Wazuh" -ForegroundColor Yellow
-    Write-Host "     (environ toutes les heures apres le redemarrage)." -ForegroundColor Yellow
 }
 Write-Host "  En cas de probleme : $backupDir\Rollback.cmd (invite EN ADMINISTRATEUR)." -ForegroundColor Yellow

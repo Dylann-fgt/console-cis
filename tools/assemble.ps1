@@ -52,7 +52,7 @@ $banner = @"
 #  (CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0, 482 controles).
 #  Ne pas editer a la main : regenerer les tables et reassembler.
 #
-#  Tier 1 = sur      Tier 2 = -IncludeOptional     Tier 9 = -ScoreOnly
+#  Tier 1 = sur      Tier 2 = -IncludeOptional
 #  Fam    = famille, sert aux garde-fous (fve, laps, service, store, rdp...)
 # =========================================================================
 

@@ -4,6 +4,43 @@ Le moteur (`Harden-Windows-CIS.ps1`) et la console (`console/Console-CIS.ps1`) �
 ensemble ; les versions sont celles de la console. Chaque garde-fou a été ajouté **après** un
 incident réel sur un poste durci — la raison est donnée avec lui.
 
+## 1.4-beta1 — 2027-01-01 (préversion, pour essai)
+
+**Corrections de sécurité**
+
+- **Cinq réglages étaient écrits à côté de leur cible.** La règle d'origine orthographie
+  `Real-TimeProtection` la clé `Real-Time Protection` de Defender : `26394` à `26397` se posaient,
+  se relisaient « conformes », et n'imposaient rien. `26452` (Windows Hello) était écrit sous la clé
+  des jeux. Un poste durci avec une version antérieure doit repasser ces contrôles.
+- **Dix-huit valeurs étaient écrites dans le mauvais type** (nombre au lieu de texte) : les onze règles
+  anti-exploitation de Defender (`26391`), `26028`, `26178`, `26187`, et la conservation des journaux
+  (`26373`, `26375`, `26377`, `26379`). Une valeur du mauvais type n'est plus jugée conforme.
+- `26174` protège aussi les programmes 32 bits (CVE-2013-3900).
+- **Retour arrière exact** : `valeurs-avant.reg` ne contient que les valeurs touchées, avec leur type
+  d'origine. Les versions précédentes réimportaient des clés entières. Sans ce fichier, rien n'est écrit.
+- **BitLocker illisible en administrateur** était pris pour « pas de BitLocker ». Il est supposé actif.
+- **`-ScoreOnly` et `26389` supprimés** : couper la protection cloud de Defender pour gagner du score
+  va contre le but de l'outil, et contre la recommandation de Microsoft.
+- La liste noire du profil carte à puce couvre aussi la forme « stratégie » de `RunAsPPL`.
+
+**Nouveautés**
+
+- **Apports de Microsoft** : réglages des référentiels Windows 11 24H2, 25H2 et 26H2 absents du CIS
+  v3.0.0, identifiants `90001` et plus. Administrator protection est en TIER 3.
+- **Portée** : chaque réglage connaît sa version et son édition de Windows ; sinon il est « sans objet ».
+- **Colonne « Impact possible »** : ce que l'utilisateur peut remarquer, en quelques mots.
+- **Intitulés raccourcis**, filtres « Apports de Microsoft » et « Sans objet sur ce poste ».
+- **Assistant** : « Protéger sans rien changer » en un clic, ou 27 questions sur l'usage du poste
+  (imprimante, Bluetooth, Wi-Fi, partages, Store, OneDrive…), avec des réponses proposées d'après la
+  lecture du poste. Il n'atteint ni le TIER 3, ni la liste noire, ni les garde-fous durs.
+- **Le TIER 1 tient sa promesse** : tout contrôle qui se remarque à l'usage (Ctrl+Alt+Suppr à la
+  connexion, nom à retaper, widgets, découverte du réseau, BitLocker…) passe au TIER 2. L'auto-test le
+  vérifie. Seule la politique de mots de passe y reste. OneDrive utilisé devient un garde-fou.
+- **Wazuh n'est plus mentionné** quand son agent est absent.
+- **Lecture du poste plus rapide** sans élévation (de 19 à 7 secondes sur le poste d'essai).
+- `tools/check-baselines.ps1` et `tools/check-updates.ps1`, et une veille mensuelle sur GitHub.
+- `26232` : l'identifiant bloqué est celui des contrôleurs Thunderbolt, et non du Bluetooth.
+
 ## 1.3 — 2026-10-12
 
 - **Protection LSA conditionnelle.** `26269` (`AllowCustomSSPsAPs`) et `26270` (`RunAsPPL`)

@@ -134,7 +134,7 @@ OVERRIDES = {
             "Applique aussi aux peripheriques deja installes."),
     26232: ("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs",
             "1", "String", r"PCI\CC_0C0A", 2, "deviceinstall",
-            "Identifiant CIS de la classe Bluetooth. NB : la regle Wazuh 26232 "
+            "Identifiant CIS des controleurs Thunderbolt. NB : la regle Wazuh 26232 "
             "cherche une valeur NOMMEE 'PCI\\CC_0C0A' sous une sous-cle '1' -- "
             "ce n'est pas la facon dont Windows stocke la liste ; on ecrit la "
             "forme correcte pour Windows, le controle peut rester en echec."),
